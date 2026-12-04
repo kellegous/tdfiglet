@@ -129,7 +129,7 @@ func renderString(text string, font *Font, opt RenderOptions) string {
 	bytes := []byte(text)
 	length := len(bytes)
 
-	for i := 0; i < length; i++ {
+	for i := range length {
 		g := font.glyphAt(bytes[i])
 		if g == nil {
 			continue
