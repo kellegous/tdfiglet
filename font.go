@@ -104,9 +104,16 @@ func parseFont(raw []byte) (*Font, error) {
 		if charOffsets[i] == 0xffff {
 			continue
 		}
-		g, err := readGlyph(data, charOffsets[i], f.Height)
+		start := int(charOffsets[i])
+		end := len(data)
+		for _, offset := range charOffsets {
+			if offset != 0xffff && int(offset) > start && int(offset) < end {
+				end = int(offset)
+			}
+		}
+		g, err := readGlyph(data[start:end], f.Height)
 		if err != nil {
-			return nil, err
+			return nil, poop.ChainWithf(err, "glyph %q", asciiCharSet[i])
 		}
 		f.glyphs[i] = g
 	}
@@ -114,20 +121,14 @@ func parseFont(raw []byte) (*Font, error) {
 	return f, nil
 }
 
-func readGlyph(data []byte, offset uint16, fontHeight uint8) (*Glyph, error) {
-	base := int(offset)
-	if base+2 > len(data) {
-		return nil, poop.New("tdfiglet: truncated glyph header")
+func readGlyph(data []byte, fontHeight uint8) (*Glyph, error) {
+	if len(data) < 2 {
+		return nil, poop.New("truncated glyph header")
 	}
 
-	p := data[base:]
-	width := int(p[0])
-	height := int(p[1])
-	p = p[2:]
-
-	if height > int(fontHeight) {
-		fontHeight = uint8(height)
-	}
+	width := int(data[0])
+	height := data[1]
+	p := data[2:]
 
 	cells := make([]Cell, width*int(fontHeight))
 	for i := range cells {
@@ -145,7 +146,7 @@ func readGlyph(data []byte, offset uint16, fontHeight uint8) (*Glyph, error) {
 			continue
 		}
 		if len(p) == 0 {
-			break
+			return nil, poop.New("missing glyph color byte")
 		}
 		color := p[0]
 		p = p[1:]
@@ -161,7 +162,7 @@ func readGlyph(data []byte, offset uint16, fontHeight uint8) (*Glyph, error) {
 
 	return &Glyph{
 		Width:  uint8(width),
-		Height: uint8(height),
+		Height: height,
 		Cells:  cells,
 	}, nil
 }

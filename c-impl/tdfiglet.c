@@ -97,6 +97,7 @@ typedef struct font_s {
 	uint16_t blocksize;
 	uint16_t *charlist;
 	uint8_t *data;
+	size_t data_size;
 	glyph_t *glyphs[NUM_CHARS];
 	uint8_t height;
 } font_t;
@@ -335,10 +336,14 @@ font_t
 	}
 
 	len = st.st_size;
+	if (len < 233) {
+		fprintf(stderr, "Invalid font file: %s\n", fn);
+		exit(EX_NOINPUT);
+	}
 
 	map = mmap(0, len, PROT_READ, MAP_PRIVATE, fd, 0);
 
-	if (!map) {
+	if (map == MAP_FAILED) {
 		perror(NULL);
 		exit(EX_OSERR);
 	}
@@ -357,6 +362,7 @@ font_t
 	font->blocksize = (uint16_t)map[43];
 	font->charlist = (uint16_t *)&map[45];
 	font->data = &map[233];
+	font->data_size = len - 233;
 	font->height = 0;
 
 	if (strncmp(magic, (const char *)map, strlen(magic)) || font->fonttype != COLOR_FNT) {
@@ -371,19 +377,18 @@ font_t
 	}
 
 	for (int i = 0; i < NUM_CHARS; i++) {
-		/* check for invalid glyph addresses */
-		if (charlist[i] + &map[233] > map + st.st_size) {
-			perror(NULL);
-			exit(EX_NOINPUT);
-		}
-
 		if (lookupchar(charlist[i], font) > -1) {
+			size_t offset = font->charlist[i];
+			if (offset + 2 > font->data_size) {
+				fprintf(stderr, "Invalid glyph offset for '%c'\n", charlist[i]);
+				exit(EX_NOINPUT);
+			}
 
 			if (opt.info) {
 				printf("%c", charlist[i]);
 			}
 
-			p = font->data + font->charlist[i] + 2;
+			p = font->data + offset + 1;
 			if (*p > font->height) {
 				font->height = *p;
 			}
@@ -423,7 +428,20 @@ readchar(int i, glyph_t *glyph, font_t *font)
 		return;
 	}
 
-	uint8_t *p = font->data + font->charlist[i];
+	size_t start = font->charlist[i];
+	size_t end = font->data_size;
+	for (int j = 0; j < NUM_CHARS; j++) {
+		size_t offset = font->charlist[j];
+		if (offset != 0xffff && offset > start && offset < end) {
+			end = offset;
+		}
+	}
+	if (end - start < 2) {
+		fprintf(stderr, "Truncated glyph header for '%c'\n", charlist[i]);
+		exit(EX_NOINPUT);
+	}
+	uint8_t *p = font->data + start;
+	const uint8_t *limit = font->data + end;
 
 	uint8_t ch;
 	uint8_t color;
@@ -436,12 +454,6 @@ readchar(int i, glyph_t *glyph, font_t *font)
 	int row = 0;
 	int col = 0;
 	int width = glyph->width;
-	int height = glyph->height;
-
-	if (height > font->height) {
-		font->height = height;
-	}
-
 	glyph->cell = calloc(width * font->height, sizeof(cell_t));
 	if (!glyph->cell) {
 		perror(NULL);
@@ -453,7 +465,7 @@ readchar(int i, glyph_t *glyph, font_t *font)
 		glyph->cell[i].color = 0;
 	}
 
-	while (*p) {
+	while (p < limit && *p) {
 
 		ch = *p;
 		p++;
@@ -464,8 +476,15 @@ readchar(int i, glyph_t *glyph, font_t *font)
 			row++;
 			col = 0;
 		} else {
+			if (p == limit) {
+				fprintf(stderr, "Missing glyph color byte for '%c'\n", charlist[i]);
+				exit(EX_NOINPUT);
+			}
 			color = *p;
 			p++;
+			if (row >= font->height || col >= width) {
+				continue;
+			}
 #ifdef DEBUG
 			if (ch == 0x09)
 				ch = 'T';
