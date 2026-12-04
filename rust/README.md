@@ -1,0 +1,32 @@
+# tdfiglet
+
+Render large, colorful text using TheDraw color bitmap fonts (`.tdf`, type 2).
+Provide a font file from the repository's `fonts/` directory or from your
+application's assets.
+
+```rust,no_run
+use tdfiglet::{Alignment, Font, RenderOptions};
+
+fn main() -> Result<(), tdfiglet::FontError> {
+    let font = Font::from_path("fonts/brndamgx.tdf")?;
+    print!("{}", font.render("hello"));
+
+    let options = RenderOptions {
+        alignment: Alignment::Center,
+        width: 60,
+        ..RenderOptions::default()
+    };
+    print!("{}", font.render_with("hello", options));
+    Ok(())
+}
+```
+
+Use `Font::from_bytes` for embedded assets or `Font::from_reader` for streams.
+`ColorFormat::Mirc` emits mIRC color codes. The default is ANSI. The renderer
+skips input characters absent from the font, including spaces. Font spacing
+is applied after each rendered glyph.
+
+`Font::render` and `Font::render_with` return UTF-8 strings.
+`Font::render_cp437` returns a byte vector for consumers that expect raw CP437.
+
+Licensed under MIT.

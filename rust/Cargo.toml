@@ -1,0 +1,9 @@
+[package]
+name = "tdfiglet"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Render text with TheDraw color bitmap fonts"
+license = "MIT"
+repository = "https://github.com/kellegous/tdfiglet"
+readme = "README.md"

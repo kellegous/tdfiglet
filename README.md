@@ -4,6 +4,8 @@ A Go library for rendering large ASCII art text using [TheDraw](https://en.wikip
 
 ![ticcol](img/ticcol.png)
 
+The [Rust version](rust/README.md) is available in `rust/`.
+
 ## Features
 
 - Load TheDraw FONTS (`.tdf`) color bitmap fonts
