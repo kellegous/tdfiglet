@@ -16,7 +16,7 @@ import (
 
 const (
 	testFont    = "fonts/brndamgx.tdf"
-	cFigletBin  = "tdfiglet/tdfiglet"
+	cFigletBin  = "c-impl/tdfiglet"
 	compareText = "hello world"
 )
 

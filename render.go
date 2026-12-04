@@ -91,7 +91,7 @@ func colorSeq(color uint8, format ColorFormat) string {
 	fg := int(color & 0x0f)
 	bg := int((color & 0xf0) >> 4)
 	if format == ColorANSI {
-		return fmt.Sprintf("\x1b[%d;%dm", fgANSI[fg], bgANSI[bg])
+		return fmt.Sprintf("\x1b[%d;%dm", fgANSI[fg], bgANSI[bg&0x07])
 	}
 	return fmt.Sprintf("\x03%d,%d", fgMIRC[fg], bgMIRC[bg])
 }

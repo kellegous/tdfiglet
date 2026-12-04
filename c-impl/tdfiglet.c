@@ -534,7 +534,7 @@ printcolor(uint8_t color)
 	if (opt.color == COLOR_ANSI) {
 		printf("\x1b[");
 		printf("%d;", fgacolors[fg]);
-		printf("%dm", bgacolors[bg]);
+		printf("%dm", bgacolors[bg & 0x07]);
 	} else {
 		printf("\x03");
 		printf("%d,", fgmcolors[fg]);
