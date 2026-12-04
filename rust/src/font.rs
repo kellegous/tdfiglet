@@ -43,6 +43,8 @@ pub enum FontError {
     UnsupportedFontType(u8),
     InvalidNameLength(u8),
     InvalidGlyphOffset { glyph: char, offset: u16 },
+    TruncatedGlyphHeader { glyph: char },
+    MissingGlyphColor { glyph: char },
 }
 
 impl fmt::Display for FontError {
@@ -55,6 +57,12 @@ impl fmt::Display for FontError {
             Self::InvalidNameLength(len) => write!(f, "invalid TheDraw font name length {len}"),
             Self::InvalidGlyphOffset { glyph, offset } => {
                 write!(f, "glyph {glyph:?} has an invalid data offset of {offset}")
+            }
+            Self::TruncatedGlyphHeader { glyph } => {
+                write!(f, "glyph {glyph:?} has a truncated header")
+            }
+            Self::MissingGlyphColor { glyph } => {
+                write!(f, "glyph {glyph:?} is missing a color byte")
             }
         }
     }
@@ -113,28 +121,46 @@ impl Font {
 
         let mut glyph_data = [None; GLYPH_COUNT];
         let mut height = 0;
-        let (offsets, _) = header[OFFSETS_START..].as_chunks::<2>();
-        for (index, &pair) in offsets.iter().enumerate() {
-            let offset = u16::from_le_bytes(pair);
+        let (pairs, _) = header[OFFSETS_START..].as_chunks::<2>();
+        let offsets: [u16; GLYPH_COUNT] = std::array::from_fn(|i| u16::from_le_bytes(pairs[i]));
+        for (index, &offset) in offsets.iter().enumerate() {
             if offset == u16::MAX {
                 continue;
             }
-            let entry = data
-                .get(usize::from(offset)..)
-                .filter(|entry| entry.len() >= 2)
-                .ok_or(FontError::InvalidGlyphOffset {
-                    glyph: char::from(FIRST_GLYPH + index as u8),
-                    offset,
-                })?;
+            let glyph = char::from(FIRST_GLYPH + index as u8);
+            let start = usize::from(offset);
+            if start >= data.len() {
+                return Err(FontError::InvalidGlyphOffset { glyph, offset });
+            }
+            let end = offsets
+                .iter()
+                .copied()
+                .filter(|&next| next != u16::MAX && next > offset)
+                .map(usize::from)
+                .min()
+                .unwrap_or(data.len())
+                .min(data.len());
+            let entry = &data[start..end];
+            if entry.len() < 2 {
+                return Err(FontError::TruncatedGlyphHeader { glyph });
+            }
             height = height.max(usize::from(entry[1]));
             glyph_data[index] = Some(entry);
+        }
+
+        let mut glyphs = std::array::from_fn(|_| None);
+        for (index, entry) in glyph_data.into_iter().enumerate() {
+            if let Some(bytes) = entry {
+                let glyph = char::from(FIRST_GLYPH + index as u8);
+                glyphs[index] = Some(Glyph::parse(bytes, height, glyph)?);
+            }
         }
 
         Ok(Self {
             name,
             spacing: usize::from(header[42]),
             height,
-            glyphs: glyph_data.map(|entry| entry.map(|bytes| Glyph::parse(bytes, height))),
+            glyphs,
         })
     }
 
@@ -160,7 +186,7 @@ impl Font {
 }
 
 impl Glyph {
-    fn parse(bytes: &[u8], font_height: usize) -> Self {
+    fn parse(bytes: &[u8], font_height: usize, glyph: char) -> Result<Self, FontError> {
         let width = usize::from(bytes[0]);
         let height = usize::from(bytes[1]);
         let mut cells = vec![
@@ -174,7 +200,7 @@ impl Glyph {
         let mut col = 0;
         let mut bytes = bytes[2..].iter().copied();
 
-        // Some fonts in the corpus end a glyph at EOF without a terminator.
+        // Some fonts omit the terminator at a glyph boundary.
         while let Some(byte) = bytes.next() {
             match byte {
                 0 => break,
@@ -183,7 +209,7 @@ impl Glyph {
                     col = 0;
                 }
                 _ => {
-                    let Some(color) = bytes.next() else { break };
+                    let color = bytes.next().ok_or(FontError::MissingGlyphColor { glyph })?;
                     if row < font_height && col < width {
                         cells[row * width + col] = Cell {
                             byte: if byte < b' ' { b' ' } else { byte },
@@ -195,11 +221,11 @@ impl Glyph {
             }
         }
 
-        Self {
+        Ok(Self {
             width,
             height,
             cells,
-        }
+        })
     }
 
     pub(crate) fn row(&self, row: usize) -> &[Cell] {

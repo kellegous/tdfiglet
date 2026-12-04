@@ -115,15 +115,12 @@ impl ColorFormat {
         let fg = usize::from(color & 0x0f);
         let bg = usize::from(color >> 4);
         match self {
-            Self::Ansi => {
-                let blink = if bg >= 8 { ";5" } else { "" };
-                write!(
-                    output,
-                    "\x1b[{};{}{blink}m",
-                    ANSI_FOREGROUND[fg],
-                    ANSI_BACKGROUND[bg & 7]
-                )
-            }
+            Self::Ansi => write!(
+                output,
+                "\x1b[{};{}m",
+                ANSI_FOREGROUND[fg],
+                ANSI_BACKGROUND[bg & 0x07]
+            ),
             Self::Mirc => write!(output, "\x03{},{:02}", MIRC_COLORS[fg], MIRC_COLORS[bg]),
         }
         .expect("writing to a Vec cannot fail");
