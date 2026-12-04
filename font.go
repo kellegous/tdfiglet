@@ -167,7 +167,7 @@ func readGlyph(data []byte, offset uint16, fontHeight uint8) (*Glyph, error) {
 }
 
 func (f *Font) glyphAt(c byte) *Glyph {
-	for i := 0; i < NumChars; i++ {
+	for i := range NumChars {
 		if asciiCharSet[i] == c {
 			return f.glyphs[i]
 		}

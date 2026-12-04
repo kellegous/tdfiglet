@@ -157,7 +157,7 @@ func renderString(text string, font *Font, opt RenderOptions) string {
 	var b strings.Builder
 	for row := 0; row < maxHeight; row++ {
 		b.WriteString(strings.Repeat(" ", padding))
-		for i := 0; i < length; i++ {
+		for i := range length {
 			g := font.glyphAt(bytes[i])
 			if g == nil {
 				continue
