@@ -1,6 +1,10 @@
 package tdfiglet_test
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,6 +75,57 @@ func TestCompareCImplementation(t *testing.T) {
 			want := normalizeCOutput(string(cOut))
 			if got != want {
 				t.Fatal("render output differs from C implementation")
+			}
+		})
+	}
+}
+
+func TestRenderGolden(t *testing.T) {
+	fixtures, err := filepath.Glob("testdata/golden/*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fixtures) == 0 {
+		t.Fatal("no golden fixtures found")
+	}
+
+	opts := tdfiglet.RenderOptions{
+		Color:    tdfiglet.ColorANSI,
+		Encoding: tdfiglet.EncodingUnicode,
+	}
+
+	for _, path := range fixtures {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fixture struct {
+				Font     string `json:"font"`
+				Input    string `json:"input"`
+				Expected []byte `json:"expected"`
+			}
+			if err := json.Unmarshal(data, &fixture); err != nil {
+				t.Fatalf("decode fixture: %v", err)
+			}
+
+			zr, err := gzip.NewReader(bytes.NewReader(fixture.Expected))
+			if err != nil {
+				t.Fatalf("open expected output: %v", err)
+			}
+			defer zr.Close()
+			want, err := io.ReadAll(zr)
+			if err != nil {
+				t.Fatalf("decompress expected output: %v", err)
+			}
+
+			font, err := tdfiglet.LoadFontFile(filepath.Join("fonts", fixture.Font))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := normalizeCOutput(font.RenderWith(fixture.Input, opts))
+			if got != string(want) {
+				t.Fatalf("render output differs from golden fixture for %s (got %d bytes, want %d)", fixture.Font, len(got), len(want))
 			}
 		})
 	}

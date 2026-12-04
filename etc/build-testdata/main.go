@@ -26,7 +26,7 @@ type Flags struct {
 func (f *Flags) Register(fs *flag.FlagSet) {
 	fs.StringVar(&f.Src, "src", "fonts", "source directory containing .tdf font files")
 	fs.StringVar(&f.Dst, "dst", "testdata/golden", "destination directory for generated test data")
-	fs.StringVar(&f.Renderer, "renderer", "tdfiglet/tdfiglet", "path to the C tdfiglet executable")
+	fs.StringVar(&f.Renderer, "renderer", "c-impl/tdfiglet", "path to the C tdfiglet executable")
 }
 
 type fixture struct {
