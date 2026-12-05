@@ -32,3 +32,7 @@ is applied after each rendered glyph.
 `Font::render_cp437` returns a byte vector for consumers that expect raw CP437.
 
 Licensed under MIT.
+
+## Thank you
+
+Thank you to OpenAI for supporting tdfiglet and other open source projects through the [Codex for Open Source program](https://developers.openai.com/community/codex-for-oss).

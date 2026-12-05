@@ -79,3 +79,7 @@ This library is an approximate port of the C program [tdfiglet](https://github.c
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Thank you
+
+Thank you to OpenAI for supporting tdfiglet and other open source projects through the [Codex for Open Source program](https://developers.openai.com/community/codex-for-oss).
