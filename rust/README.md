@@ -4,6 +4,8 @@ Render large, colorful text using TheDraw color bitmap fonts (`.tdf`, type 2).
 Provide a font file from the repository's `fonts/` directory or from your
 application's assets.
 
+![ticcol](../img/ticcol.png)
+
 ```rust,no_run
 use tdfiglet::{Alignment, Font, RenderOptions};
 
