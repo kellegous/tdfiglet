@@ -28,6 +28,13 @@ Use `Font::from_bytes` for embedded assets or `Font::from_reader` for streams.
 skips input characters absent from the font, including spaces. Font spacing
 is applied after each rendered glyph.
 
+ANSI rendering uses the terminal's default background for font background color
+zero. Set `RenderOptions::background` to `Background::FontDefined` to preserve
+ANSI black, or `Background::Custom(Color::Blue)` to use a named ANSI color.
+`Color` provides all 16 standard ANSI colors and `Color::Indexed(123)` for any
+index from the terminal's 256-color palette. Other font colors and mIRC rendering
+are unaffected.
+
 `Font::render` and `Font::render_with` return UTF-8 strings.
 `Font::render_cp437` returns a byte vector for consumers that expect raw CP437.
 

@@ -26,6 +26,50 @@ const (
 	ColorMIRC
 )
 
+// Color is an index in the ANSI 256-color palette.
+type Color uint8
+
+// Standard ANSI palette colors.
+const (
+	ColorBlack Color = iota
+	ColorRed
+	ColorGreen
+	ColorYellow
+	ColorBlue
+	ColorMagenta
+	ColorCyan
+	ColorWhite
+	ColorBrightBlack
+	ColorBrightRed
+	ColorBrightGreen
+	ColorBrightYellow
+	ColorBrightBlue
+	ColorBrightMagenta
+	ColorBrightCyan
+	ColorBrightWhite
+)
+
+// Background controls how ANSI background color zero is rendered.
+// The zero value uses the terminal's default background.
+type Background struct {
+	ansi string
+}
+
+// BackgroundFromTerminal uses the terminal's default background.
+func BackgroundFromTerminal() Background {
+	return Background{}
+}
+
+// BackgroundFromFont preserves the font's original ANSI black.
+func BackgroundFromFont() Background {
+	return Background{ansi: "40"}
+}
+
+// BackgroundColor uses an index from the terminal's 256-color palette.
+func BackgroundColor(color Color) Background {
+	return Background{ansi: fmt.Sprintf("48;5;%d", color)}
+}
+
 // Encoding selects Unicode (CP437 → UTF-8) or raw IBM bytes for glyphs.
 type Encoding int
 
@@ -35,12 +79,14 @@ const (
 )
 
 // RenderOptions configures text output. Zero values use library defaults
-// (left justify, width 80, ANSI color, Unicode encoding).
+// (left justify, width 80, ANSI color, Unicode encoding, terminal background).
 type RenderOptions struct {
 	Justify  Justify
 	Width    int
 	Color    ColorFormat
 	Encoding Encoding
+	// Background controls replacement of ANSI background color zero.
+	Background Background
 }
 
 func (o *RenderOptions) applyDefaults() {
@@ -87,10 +133,17 @@ func cellChar(ch byte, enc Encoding) string {
 	return string(ch)
 }
 
-func colorSeq(color uint8, format ColorFormat) string {
+func colorSeq(color uint8, opt RenderOptions) string {
 	fg := int(color & 0x0f)
 	bg := int((color & 0xf0) >> 4)
-	if format == ColorANSI {
+	if opt.Color == ColorANSI {
+		if bg&0x07 == 0 {
+			ansi := opt.Background.ansi
+			if ansi == "" {
+				ansi = "49"
+			}
+			return fmt.Sprintf("\x1b[%d;%sm", fgANSI[fg], ansi)
+		}
 		return fmt.Sprintf("\x1b[%d;%dm", fgANSI[fg], bgANSI[bg&0x07])
 	}
 	return fmt.Sprintf("\x03%d,%d", fgMIRC[fg], bgMIRC[bg])
@@ -115,7 +168,7 @@ func renderRow(g *Glyph, row int, opt RenderOptions, b *strings.Builder) {
 	for col := 0; col < int(g.Width); col++ {
 		cell := g.Cells[int(g.Width)*row+col]
 		if col == 0 || cell.Color != lastColor {
-			b.WriteString(colorSeq(cell.Color, opt.Color))
+			b.WriteString(colorSeq(cell.Color, opt))
 			lastColor = cell.Color
 		}
 		b.WriteString(cellChar(cell.Ch, opt.Encoding))
