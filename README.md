@@ -64,7 +64,15 @@ fmt.Println(font.RenderWith("hello", tdfiglet.RenderOptions{
 }))
 ```
 
-Zero values in `RenderOptions` use library defaults: left justify, width 80, ANSI color, Unicode encoding.
+Zero values in `RenderOptions` use library defaults: left justify, width 80, ANSI color, Unicode encoding, and terminal default background.
+
+ANSI rendering uses the terminal's default background for font background color
+zero. Use `Background: tdfiglet.BackgroundFromTerminal()` to select this explicitly.
+Set `Background: tdfiglet.BackgroundFromFont()` to preserve ANSI black,
+or set `Background: tdfiglet.BackgroundColor(tdfiglet.ColorBlue)` to use a
+named ANSI color. The `Color` type provides all 16 standard ANSI colors and
+`tdfiglet.Color(123)` for any index from the terminal's 256-color palette.
+Other font colors and mIRC rendering are unaffected.
 
 ## Fonts
 

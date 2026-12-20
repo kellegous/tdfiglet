@@ -3,7 +3,7 @@ use std::{fs, io::Read, path::Path};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::read::GzDecoder;
 use serde::Deserialize;
-use tdfiglet::Font;
+use tdfiglet::{Background, Font, RenderOptions};
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -38,7 +38,13 @@ fn renders_golden_fixtures() {
 
         let font = Font::from_path(root.join("fonts").join(&fixture.font))
             .unwrap_or_else(|err| panic!("{}: load font: {err}", path.display()));
-        let rendered = font.render(&fixture.input);
+        let rendered = font.render_with(
+            &fixture.input,
+            RenderOptions {
+                background: Background::FontDefined,
+                ..RenderOptions::default()
+            },
+        );
         let actual = rendered
             .strip_prefix('\n')
             .unwrap_or(&rendered)

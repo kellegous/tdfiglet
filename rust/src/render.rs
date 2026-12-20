@@ -25,6 +25,66 @@ pub enum ColorFormat {
     Mirc,
 }
 
+/// A color in the ANSI 256-color palette.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Color {
+    Black,
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Magenta,
+    Cyan,
+    White,
+    BrightBlack,
+    BrightRed,
+    BrightGreen,
+    BrightYellow,
+    BrightBlue,
+    BrightMagenta,
+    BrightCyan,
+    BrightWhite,
+    /// An arbitrary palette index from 0 to 255.
+    Indexed(u8),
+}
+
+impl Color {
+    /// Returns the ANSI palette index.
+    pub const fn index(self) -> u8 {
+        match self {
+            Self::Black => 0,
+            Self::Red => 1,
+            Self::Green => 2,
+            Self::Yellow => 3,
+            Self::Blue => 4,
+            Self::Magenta => 5,
+            Self::Cyan => 6,
+            Self::White => 7,
+            Self::BrightBlack => 8,
+            Self::BrightRed => 9,
+            Self::BrightGreen => 10,
+            Self::BrightYellow => 11,
+            Self::BrightBlue => 12,
+            Self::BrightMagenta => 13,
+            Self::BrightCyan => 14,
+            Self::BrightWhite => 15,
+            Self::Indexed(index) => index,
+        }
+    }
+}
+
+/// How ANSI background color zero is rendered.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Background {
+    /// Use the terminal's default background.
+    #[default]
+    TerminalDefault,
+    /// Preserve the font's original ANSI black background.
+    FontDefined,
+    /// Use a color from the terminal's 256-color palette.
+    Custom(Color),
+}
+
 /// Layout and color settings for rendered text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RenderOptions {
@@ -32,6 +92,8 @@ pub struct RenderOptions {
     /// Target width in columns. Overlong output is rendered at its full width.
     pub width: usize,
     pub color: ColorFormat,
+    /// Replacement for ANSI background color zero.
+    pub background: Background,
 }
 
 impl Default for RenderOptions {
@@ -40,6 +102,7 @@ impl Default for RenderOptions {
             alignment: Alignment::Left,
             width: 80,
             color: ColorFormat::Ansi,
+            background: Background::default(),
         }
     }
 }
@@ -91,7 +154,9 @@ impl Font {
                 let mut last_color = None;
                 for cell in glyph.row(row) {
                     if last_color != Some(cell.color) {
-                        options.color.write_escape(&mut output, cell.color);
+                        options
+                            .color
+                            .write_escape(&mut output, cell.color, options.background);
                         last_color = Some(cell.color);
                     }
                     write_glyph_byte(&mut output, cell.byte);
@@ -111,10 +176,22 @@ impl Font {
 }
 
 impl ColorFormat {
-    fn write_escape(self, output: &mut Vec<u8>, color: u8) {
+    fn write_escape(self, output: &mut Vec<u8>, color: u8, background: Background) {
         let fg = usize::from(color & 0x0f);
         let bg = usize::from(color >> 4);
         match self {
+            Self::Ansi if bg & 0x07 == 0 => match background {
+                Background::TerminalDefault => write!(output, "\x1b[{};49m", ANSI_FOREGROUND[fg]),
+                Background::FontDefined => write!(output, "\x1b[{};40m", ANSI_FOREGROUND[fg]),
+                Background::Custom(color) => {
+                    write!(
+                        output,
+                        "\x1b[{};48;5;{}m",
+                        ANSI_FOREGROUND[fg],
+                        color.index()
+                    )
+                }
+            },
             Self::Ansi => write!(
                 output,
                 "\x1b[{};{}m",

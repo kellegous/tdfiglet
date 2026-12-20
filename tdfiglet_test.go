@@ -51,8 +51,9 @@ func TestCompareCImplementation(t *testing.T) {
 	}
 
 	opts := tdfiglet.RenderOptions{
-		Color:    tdfiglet.ColorANSI,
-		Encoding: tdfiglet.EncodingUnicode,
+		Color:      tdfiglet.ColorANSI,
+		Encoding:   tdfiglet.EncodingUnicode,
+		Background: tdfiglet.BackgroundFromFont(),
 	}
 
 	for _, e := range entries {
@@ -90,8 +91,9 @@ func TestRenderGolden(t *testing.T) {
 	}
 
 	opts := tdfiglet.RenderOptions{
-		Color:    tdfiglet.ColorANSI,
-		Encoding: tdfiglet.EncodingUnicode,
+		Color:      tdfiglet.ColorANSI,
+		Encoding:   tdfiglet.EncodingUnicode,
+		Background: tdfiglet.BackgroundFromFont(),
 	}
 
 	for _, path := range fixtures {
@@ -139,5 +141,36 @@ func TestRenderMIRC(t *testing.T) {
 	out := f.RenderWith("hi", tdfiglet.RenderOptions{Color: tdfiglet.ColorMIRC})
 	if !strings.Contains(out, "\x03") {
 		t.Fatal("expected mIRC color codes")
+	}
+}
+
+func TestRenderBackground(t *testing.T) {
+	f, err := tdfiglet.LoadFontFile("fonts/vibrntsx.tdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultOutput := f.Render("twenty")
+	if !strings.Contains(defaultOutput, ";49m") || !strings.Contains(defaultOutput, ";44m") {
+		t.Fatal("expected default and font-defined blue backgrounds")
+	}
+	for _, tc := range []struct {
+		mode   tdfiglet.Background
+		escape string
+	}{
+		{tdfiglet.BackgroundFromTerminal(), ";49m"},
+		{tdfiglet.BackgroundFromFont(), ";40m"},
+		{tdfiglet.BackgroundColor(tdfiglet.ColorBlack), ";48;5;0m"},
+		{tdfiglet.BackgroundColor(tdfiglet.ColorBlue), ";48;5;4m"},
+		{tdfiglet.BackgroundColor(tdfiglet.ColorBrightCyan), ";48;5;14m"},
+		{tdfiglet.BackgroundColor(tdfiglet.Color(123)), ";48;5;123m"},
+	} {
+		opts := tdfiglet.RenderOptions{Background: tc.mode}
+		if got, want := f.RenderWith("twenty", opts), strings.ReplaceAll(defaultOutput, ";49m", tc.escape); got != want {
+			t.Errorf("unexpected ANSI rendering for background mode %v", tc.mode)
+		}
+		opts.Color = tdfiglet.ColorMIRC
+		if f.RenderWith("twenty", opts) != f.RenderWith("twenty", tdfiglet.RenderOptions{Color: tdfiglet.ColorMIRC}) {
+			t.Errorf("background mode %v changed mIRC rendering", tc.mode)
+		}
 	}
 }

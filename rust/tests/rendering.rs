@@ -1,4 +1,4 @@
-use tdfiglet::{Alignment, ColorFormat, Font, FontError, RenderOptions};
+use tdfiglet::{Alignment, Background, Color, ColorFormat, Font, FontError, RenderOptions};
 
 fn test_font() -> Vec<u8> {
     let mut bytes = vec![0; 233];
@@ -34,6 +34,7 @@ fn aligns_using_rendered_columns() {
         alignment: Alignment::Right,
         width: 6,
         color: ColorFormat::Mirc,
+        ..RenderOptions::default()
     };
     // The two-digit background keeps the glyph's digit out of the color code.
     assert_eq!(
@@ -50,6 +51,35 @@ fn aligns_using_rendered_columns() {
         )
         .starts_with('\x03')
     );
+}
+
+#[test]
+fn renders_ansi_background_modes() {
+    let mut bytes = test_font();
+    bytes[236] = 0x07;
+    let font = Font::from_bytes(&bytes).unwrap();
+    assert!(font.render("A").starts_with("\x1b[37;49m1\x1b[37;47m█"));
+    for (background, expected) in [
+        (Background::FontDefined, "\x1b[37;40m1\x1b[37;47m█"),
+        (
+            Background::Custom(Color::Blue),
+            "\x1b[37;48;5;4m1\x1b[37;47m█",
+        ),
+        (
+            Background::Custom(Color::BrightCyan),
+            "\x1b[37;48;5;14m1\x1b[37;47m█",
+        ),
+        (
+            Background::Custom(Color::Indexed(123)),
+            "\x1b[37;48;5;123m1\x1b[37;47m█",
+        ),
+    ] {
+        let options = RenderOptions {
+            background,
+            ..RenderOptions::default()
+        };
+        assert!(font.render_with("A", options).starts_with(expected));
+    }
 }
 
 #[test]
