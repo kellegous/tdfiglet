@@ -85,11 +85,13 @@ typedef struct opt_s {
 typedef struct cell_s {
 	uint8_t color;
 	char utfchar[MAX_UTFSTR];
+	bool opaque;
 } cell_t;
 
 typedef struct glyph_s {
 	uint8_t width;
 	int height;
+	int baseline_height;
 	cell_t *cell;
 } glyph_t;
 
@@ -555,6 +557,7 @@ void readchar(int i, glyph_t* glyph, font_t* font)
 	glyph->width = *p;
 	p++;
 	glyph->height = *p;
+	glyph->baseline_height = *p;
 	p++;
 
 	int row = 0, col = 0;
@@ -603,6 +606,7 @@ void readchar(int i, glyph_t* glyph, font_t* font)
 		color = font->fonttype == COLOR_FNT ? *p++ : 0;
 		if (col >= width)
 			continue;
+		bool opaque = ch > ' ';
 		if (ch < 0x20 || ch == 0xf7 || (font->fonttype != COLOR_FNT && ch == 0xff))
 			ch = ' ';
 		if (font->fonttype == OUTLN_FNT && ch >= '@' && ch <= 'O')
@@ -613,6 +617,7 @@ void readchar(int i, glyph_t* glyph, font_t* font)
 		else
 			cell->utfchar[0] = ch;
 		cell->color = color;
+		cell->opaque = opaque;
 	}
 }
 
@@ -672,16 +677,16 @@ printcolor(uint8_t color, uint8_t fonttype)
 	}
 }
 
-void printrow(const glyph_t* glyph, int row, uint8_t fonttype)
+static void printcells(const cell_t* cells, size_t width, uint8_t fonttype)
 {
-	char* utfchar;
+	const char* utfchar;
 	uint8_t color;
-	int i;
+	size_t i;
 	uint8_t lastcolor = 0;
 
-	for (i = 0; i < glyph->width; i++) {
-		utfchar = glyph->cell[glyph->width * row + i].utfchar;
-		color = fonttype == COLOR_FNT ? glyph->cell[glyph->width * row + i].color : 7;
+	for (i = 0; i < width; i++) {
+		utfchar = cells[i].utfchar;
+		color = fonttype == COLOR_FNT ? cells[i].color : 7;
 
 		if (i == 0 || color != lastcolor) {
 			if (i && opt.color == COLOR_ANSI && opt.blink == 'b' && (lastcolor & 0x80)
@@ -694,7 +699,7 @@ void printrow(const glyph_t* glyph, int row, uint8_t fonttype)
 		printf("%s", utfchar);
 	}
 
-	if (glyph->width) {
+	if (width) {
 		if (opt.color == COLOR_ANSI)
 			printf("\x1b[0m");
 		else
@@ -702,8 +707,109 @@ void printrow(const glyph_t* glyph, int row, uint8_t fonttype)
 	}
 }
 
+void printrow(const glyph_t* glyph, int row, uint8_t fonttype)
+{
+	printcells(glyph->cell + glyph->width * row, glyph->width, fonttype);
+}
+
+typedef struct canvas_row_s {
+	cell_t* cells;
+	size_t width;
+} canvas_row_t;
+
+// Render each line at its carriage-return origin, preserving earlier
+// descenders wherever the newly drawn glyphs have transparent cells.
+static void printlines(const char* str, font_t* font)
+{
+	canvas_row_t* canvas = NULL;
+	size_t rows = 0, y = 0;
+	const char* start = str;
+	for (;;) {
+		const char* end = start + strcspn(start, "\r\n");
+		size_t width = 0, height = 0, baseline = 0;
+		for (const char* p = start; p < end; p++) {
+			int n = lookupchar(*p, font);
+			if (n == -1)
+				continue;
+			glyph_t* g = font->glyphs[n];
+			width += g->width + font->spacing;
+			if ((size_t)g->height > height)
+				height = g->height;
+			if ((size_t)g->baseline_height > baseline)
+				baseline = g->baseline_height;
+		}
+		size_t available = opt.width > 0 && (size_t)opt.width > width ? (size_t)opt.width - width : 0;
+		size_t padding = opt.justify == CENTER_JUSTIFY ? available / 2 :
+		    opt.justify == RIGHT_JUSTIFY ? available : 0;
+		if (y + height > rows) {
+			canvas_row_t* next = realloc(canvas, (y + height) * sizeof(*canvas));
+			if (!next) {
+				perror(NULL);
+				exit(EX_OSERR);
+			}
+			canvas = next;
+			while (rows < y + height)
+				canvas[rows++] = (canvas_row_t){0};
+		}
+		for (size_t row = y; row < y + height; row++) {
+			canvas_row_t* dst = &canvas[row];
+			if (dst->width < padding + width) {
+				cell_t* next = realloc(dst->cells, (padding + width) * sizeof(*next));
+				if (!next) {
+					perror(NULL);
+					exit(EX_OSERR);
+				}
+				dst->cells = next;
+				while (dst->width < padding + width)
+					dst->cells[dst->width++] = (cell_t){0};
+			}
+		}
+		size_t x = padding;
+		for (const char* p = start; p < end; p++) {
+			int n = lookupchar(*p, font);
+			if (n == -1)
+				continue;
+			glyph_t* g = font->glyphs[n];
+			for (int row = 0; row < g->height; row++) {
+				for (int col = 0; col < g->width; col++) {
+					cell_t cell = g->cell[row * g->width + col];
+					if (cell.opaque)
+						canvas[y + row].cells[x + col] = cell;
+				}
+			}
+			x += g->width + font->spacing;
+		}
+		if (!*end)
+			break;
+		y += baseline ? baseline : 1;
+		start = end + (*end == '\r' && end[1] == '\n' ? 2 : 1);
+	}
+	for (size_t row = 0; row < rows; row++) {
+		canvas_row_t* src = &canvas[row];
+		for (size_t start = 0; start < src->width;) {
+			if (!src->cells[start].opaque) {
+				putchar(' ');
+				start++;
+				continue;
+			}
+			size_t end = start + 1;
+			while (end < src->width && src->cells[end].opaque)
+				end++;
+			printcells(src->cells + start, end - start, font->fonttype);
+			start = end;
+		}
+		printf(opt.color == COLOR_ANSI ? "\x1b[0m\n" : "\x03\r\n");
+		free(src->cells);
+	}
+	free(canvas);
+}
+
 void printstr(const char* str, font_t* font)
 {
+	if (strpbrk(str, "\r\n")) {
+		printlines(str, font);
+		return;
+	}
 	int maxheight = 0;
 	int linewidth = 0;
 	int len = strlen(str);

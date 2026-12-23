@@ -144,7 +144,8 @@ func (f *Font) Render(text string) string {
 	return f.RenderWith(text, RenderOptions{})
 }
 
-// RenderWith draws text using the given options.
+// RenderWith draws text using the given options. Line breaks advance by the
+// declared glyph height, allowing descenders to overlap the next line.
 func (f *Font) RenderWith(text string, opt RenderOptions) string {
 	opt.applyDefaults()
 	return renderString(text, f, opt)
@@ -240,9 +241,12 @@ func renderRow(g *Glyph, row int, opt RenderOptions, kind FontType, b *strings.B
 	if row >= rows {
 		return
 	}
+	renderCells(g.Cells[int(g.Width)*row:int(g.Width)*(row+1)], opt, kind, b)
+}
+
+func renderCells(cells []Cell, opt RenderOptions, kind FontType, b *strings.Builder) {
 	var lastColor uint8
-	for col := 0; col < int(g.Width); col++ {
-		cell := g.Cells[int(g.Width)*row+col]
+	for col, cell := range cells {
 		if col == 0 || cell.Color != lastColor {
 			if kind == FontTypeColor && opt.Color == ColorANSI && opt.Blink == BlinkANSI && col > 0 && lastColor&0x80 != 0 && cell.Color&0x80 == 0 {
 				b.WriteString("\x1b[25m")
@@ -264,6 +268,9 @@ func renderRow(g *Glyph, row int, opt RenderOptions, kind FontType, b *strings.B
 }
 
 func renderString(text string, font *Font, opt RenderOptions) string {
+	if strings.ContainsAny(text, "\r\n") {
+		return renderLines(text, font, opt)
+	}
 	maxHeight := 0
 	lineWidth := 0
 	bytes := []byte(text)
@@ -302,6 +309,72 @@ func renderString(text string, font *Font, opt RenderOptions) string {
 			renderRow(g, row, opt, font.Type, &b)
 			b.WriteString(colorReset(opt.Color))
 			b.WriteString(strings.Repeat(" ", int(font.Spacing)))
+		}
+		b.WriteString(colorReset(opt.Color))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// TheDraw draws glyphs from their stored top row and advances a carriage
+// return by the tallest declared glyph height, excluding descenders.
+func renderLines(text string, font *Font, opt RenderOptions) string {
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	var canvas [][]Cell
+	y := 0
+	for _, line := range strings.Split(text, "\n") {
+		width, height, baseline := 0, 0, 0
+		for i := range len(line) {
+			if g := font.glyphAt(line[i]); g != nil {
+				width += int(g.Width) + int(font.Spacing)
+				height = max(height, int(g.Height))
+				baseline = max(baseline, int(g.baselineHeight))
+			}
+		}
+		padding := 0
+		switch opt.Justify {
+		case JustifyCenter:
+			padding = max(0, (opt.Width-width)/2)
+		case JustifyRight:
+			padding = max(0, opt.Width-width)
+		}
+		for len(canvas) < y+height {
+			canvas = append(canvas, nil)
+		}
+		for row := y; row < y+height; row++ {
+			if len(canvas[row]) < padding+width {
+				canvas[row] = append(canvas[row], make([]Cell, padding+width-len(canvas[row]))...)
+			}
+		}
+		x := padding
+		for i := range len(line) {
+			g := font.glyphAt(line[i])
+			if g == nil {
+				continue
+			}
+			for index, opaque := range g.opaque {
+				if opaque {
+					canvas[y+index/int(g.Width)][x+index%int(g.Width)] = g.Cells[index]
+				}
+			}
+			x += int(g.Width) + int(font.Spacing)
+		}
+		y += max(1, baseline)
+	}
+	var b strings.Builder
+	for _, row := range canvas {
+		for start := 0; start < len(row); {
+			if row[start].Ch == 0 {
+				b.WriteByte(' ')
+				start++
+				continue
+			}
+			end := start + 1
+			for end < len(row) && row[end].Ch != 0 {
+				end++
+			}
+			renderCells(row[start:end], opt, font.Type, &b)
+			start = end
 		}
 		b.WriteString(colorReset(opt.Color))
 		b.WriteByte('\n')

@@ -81,6 +81,8 @@ Outline fonts default to TheDraw style 9. Set `OutlineStyle` to a pointer to an 
 This library reads all three TheDraw font types. `LoadFontFile` and `LoadFont` load the first font in a bundle. Use `LoadFontsFile` or `LoadFonts` to load all fonts. Fonts are not embedded in the library, but you can copy those you want to use from the [fonts](fonts) directory.
 
 Supported characters are the 94 printable ASCII glyphs (`!` through `~`).
+Line breaks advance by the tallest glyph's declared height, so descenders can
+extend into and overlap the following line, as in TheDraw.
 
 ## Acknowledgments
 

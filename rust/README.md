@@ -29,6 +29,8 @@ These loaders return the first font in a bundle. Use `Font::all_from_path`,
 `ColorFormat::Mirc` emits mIRC color codes. The default is ANSI. The renderer
 skips input characters absent from the font, including spaces. Font spacing
 is applied after each rendered glyph.
+Line breaks advance by the tallest glyph's declared height, allowing its
+descenders to overlap the following line as in TheDraw.
 
 ANSI rendering uses the terminal's default background for font background color
 zero. Set `RenderOptions::background` to `Background::FontDefined` to preserve

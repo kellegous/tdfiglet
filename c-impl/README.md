@@ -17,6 +17,9 @@ sudo make install
 
 If you're just trying to spam irc `tdfiglet -cm yes hello` will suffice.
 
+Line breaks within an input argument advance by the tallest glyph's declared
+height, allowing descenders to overlap the following line as in TheDraw.
+
 ```
 usage: tdfiglet [options] -f [font] input
 

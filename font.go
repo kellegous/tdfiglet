@@ -39,9 +39,11 @@ type Font struct {
 
 // Glyph is one character's bitmap from a font file.
 type Glyph struct {
-	Width  uint8
-	Height uint8
-	Cells  []Cell
+	Width          uint8
+	Height         uint8
+	Cells          []Cell
+	baselineHeight uint8
+	opaque         []bool
 }
 
 // Cell is one character position in a glyph row.
@@ -182,6 +184,7 @@ func readGlyph(data []byte, kind FontType) (*Glyph, error) {
 	}
 	width, height := int(data[0]), int(data[1])
 	var cells []Cell
+	var opaque []bool
 	row, col := 0, 0
 	p := data[2:]
 	for len(p) > 0 && p[0] != 0 {
@@ -202,6 +205,7 @@ func readGlyph(data []byte, kind FontType) (*Glyph, error) {
 			}
 			color, p = p[0], p[1:]
 		}
+		isOpaque := ch > ' '
 		if ch < 0x20 || ch == 0xf7 || (kind != FontTypeColor && ch == 0xff) {
 			ch = ' '
 		}
@@ -212,10 +216,12 @@ func readGlyph(data []byte, kind FontType) (*Glyph, error) {
 		if col < width {
 			cells = padCells(cells, width*(row+1))
 			cells[row*width+col] = Cell{Ch: ch, Color: color}
+			opaque = append(opaque, make([]bool, len(cells)-len(opaque))...)
+			opaque[row*width+col] = isOpaque
 		}
 		col++
 	}
-	return &Glyph{Width: uint8(width), Height: uint8(height), Cells: padCells(cells, width*height)}, nil
+	return &Glyph{Width: uint8(width), Height: uint8(height), Cells: padCells(cells, width*height), baselineHeight: data[1], opaque: opaque}, nil
 }
 
 func (f *Font) glyphAt(c byte) *Glyph {

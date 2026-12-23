@@ -200,12 +200,10 @@ fn renders_thedraw_font_types_and_blink() {
 fn renders_descenders_at_actual_height() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fonts");
     for (name, glyph, height) in [
-        ("fraktur", "g", 12),
+        ("fraktur", "g", 15),
         ("fraktur", "i", 12),
         ("fraktur", "k", 12),
-        ("fraktur", "x", 10),
-        ("kevin1", "&", 3),
-        ("keys", "&", 3),
+        ("fraktur", "x", 11),
         ("smat", "Q", 6),
         ("metal", ",", 7),
     ] {
@@ -214,6 +212,50 @@ fn renders_descenders_at_actual_height() {
         assert_eq!(rendered.lines().count(), height, "{name} {glyph}");
         assert!(!rendered.contains('&'), "{name} {glyph}");
     }
+}
+
+#[test]
+fn renders_ampersand_keycaps() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fonts");
+    for name in ["kevin1", "keys"] {
+        let font = Font::from_path(root.join(format!("{name}.tdf"))).unwrap();
+        for suffix in ["", "\nA"] {
+            assert_eq!(
+                font.render(&format!("&{suffix}")),
+                font.render(&format!("%{suffix}")).replace('%', "&"),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn renders_thedraw_descender_carriage_returns() {
+    let first = b"\x03\x01TOP\rABC&\0";
+    let second = b"\x03\x01 \xffX\0";
+    let mut glyphs = first.to_vec();
+    glyphs.extend(second);
+    let mut block = font_block("Overlap", 1, &glyphs);
+    let b = 25 + 2 * usize::from(b'B' - b'!');
+    block[b..b + 2].copy_from_slice(&(first.len() as u16).to_le_bytes());
+    let mut bytes = b"\x13TheDraw FONTS file\x1a".to_vec();
+    bytes.extend(block);
+    let font = Font::from_bytes(&bytes).unwrap();
+    for input in ["A\nB", "A\r\nB", "A\rB"] {
+        // Ordinary space preserves the previous A, solid space erases B,
+        // and X replaces C on the overlapping descender row.
+        assert_eq!(
+            font.render(input),
+            "\x1b[37;49mTOP\x1b[0m \x1b[0m\n\x1b[37;49mA X\x1b[0m \x1b[0m\n"
+        );
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fonts");
+    let font = Font::from_path(root.join("fraktur.tdf")).unwrap();
+    let rendered = font.render("tag");
+    let rows: Vec<_> = rendered.lines().collect();
+    assert_eq!(rows.len(), 15);
+    assert!(rows[3].contains("uL"));
+    assert!(rows[14].contains("^\"===*\""));
 }
 
 #[test]

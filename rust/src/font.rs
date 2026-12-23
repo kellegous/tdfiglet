@@ -15,12 +15,14 @@ const DATA_START: usize = OFFSETS_START + GLYPH_COUNT * 2;
 pub(crate) struct Cell {
     pub(crate) byte: u8,
     pub(crate) color: u8,
+    pub(crate) opaque: bool,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Glyph {
     pub(crate) width: usize,
     pub(crate) height: usize,
+    pub(crate) baseline_height: usize,
     pub(crate) cells: Vec<Cell>,
 }
 
@@ -211,6 +213,7 @@ impl Font {
                 Cell {
                     byte: b' ',
                     color: 0,
+                    opaque: false,
                 },
             );
         }
@@ -253,11 +256,13 @@ impl Font {
 impl Glyph {
     fn parse(bytes: &[u8], kind: FontType, glyph: char) -> Result<Self, FontError> {
         let width = usize::from(bytes[0]);
-        let mut height = usize::from(bytes[1]);
+        let baseline_height = usize::from(bytes[1]);
+        let mut height = baseline_height;
         let mut cells = Vec::new();
         let blank = Cell {
             byte: b' ',
             color: 0,
+            opaque: false,
         };
         let mut row = 0;
         let mut col = 0;
@@ -292,6 +297,7 @@ impl Glyph {
                                 byte
                             },
                             color,
+                            opaque: byte > b' ',
                         };
                     }
                     col += 1;
@@ -302,6 +308,7 @@ impl Glyph {
         Ok(Self {
             width,
             height,
+            baseline_height,
             cells,
         })
     }

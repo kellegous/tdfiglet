@@ -1,6 +1,6 @@
 use std::io::Write as _;
 
-use crate::{Font, FontType};
+use crate::{Font, FontType, font::Cell};
 
 const ANSI_FOREGROUND: [u8; 16] = [
     30, 34, 32, 36, 31, 35, 33, 37, 90, 94, 92, 96, 91, 95, 93, 97,
@@ -160,7 +160,9 @@ impl Font {
 
     /// Renders text using the requested layout and color format.
     ///
-    /// Unsupported input characters are skipped. Each rendered row ends in a newline.
+    /// Unsupported input characters are skipped. Line breaks advance by the
+    /// declared glyph height, allowing descenders to overlap the next line.
+    /// Each rendered row ends in a newline.
     pub fn render_with(&self, text: &str, options: RenderOptions) -> String {
         let bytes = self.render_bytes(text, options, |out, byte| {
             out.extend_from_slice(decode_cp437(byte).encode_utf8(&mut [0; 4]).as_bytes());
@@ -181,6 +183,9 @@ impl Font {
         options: RenderOptions,
         mut write_glyph_byte: impl FnMut(&mut Vec<u8>, u8),
     ) -> Vec<u8> {
+        if text.contains(['\r', '\n']) {
+            return self.render_lines(text, options, write_glyph_byte);
+        }
         let glyphs: Vec<_> = text.bytes().filter_map(|byte| self.glyph(byte)).collect();
         let height = glyphs.iter().map(|glyph| glyph.height).max().unwrap_or(0);
         let width = glyphs.iter().map(|glyph| glyph.width + self.spacing).sum();
@@ -196,42 +201,107 @@ impl Font {
         for row in 0..height {
             output.resize(output.len() + padding, b' ');
             for glyph in &glyphs {
-                let mut last_color = None;
-                for cell in glyph.row(row) {
-                    if last_color != Some(cell.color) {
-                        if self.font_type() == FontType::Color
-                            && options.color == ColorFormat::Ansi
-                            && options.blink == BlinkMode::Ansi
-                            && last_color.is_some_and(|color| color & 0x80 != 0)
-                            && cell.color & 0x80 == 0
-                        {
-                            output.extend_from_slice(b"\x1b[25m");
-                        }
-                        options.color.write_escape(
-                            &mut output,
-                            cell.color,
-                            options,
-                            self.font_type(),
-                        );
-                        last_color = Some(cell.color);
-                    }
-                    let byte = if self.font_type() == FontType::Outline
-                        && (b'@'..=b'O').contains(&cell.byte)
-                    {
-                        OUTLINE_STYLES[options.outline_style.min(18)][usize::from(cell.byte - b'@')]
-                    } else {
-                        cell.byte
-                    };
-                    write_glyph_byte(&mut output, byte);
-                }
-                // Preserve the original renderer’s reset after each nonempty glyph.
-                if last_color.is_some() {
-                    output.extend_from_slice(reset);
-                }
+                self.write_cells(glyph.row(row), options, &mut output, &mut write_glyph_byte);
                 output.extend_from_slice(reset);
                 output.resize(output.len() + self.spacing, b' ');
             }
             output.extend_from_slice(reset);
+            output.push(b'\n');
+        }
+        output
+    }
+
+    fn write_cells(
+        &self,
+        cells: &[Cell],
+        options: RenderOptions,
+        output: &mut Vec<u8>,
+        write_glyph_byte: &mut impl FnMut(&mut Vec<u8>, u8),
+    ) {
+        let mut last_color = None;
+        for cell in cells {
+            if last_color != Some(cell.color) {
+                if self.font_type() == FontType::Color
+                    && options.color == ColorFormat::Ansi
+                    && options.blink == BlinkMode::Ansi
+                    && last_color.is_some_and(|color| color & 0x80 != 0)
+                    && cell.color & 0x80 == 0
+                {
+                    output.extend_from_slice(b"\x1b[25m");
+                }
+                options
+                    .color
+                    .write_escape(output, cell.color, options, self.font_type());
+                last_color = Some(cell.color);
+            }
+            let byte =
+                if self.font_type() == FontType::Outline && (b'@'..=b'O').contains(&cell.byte) {
+                    OUTLINE_STYLES[options.outline_style.min(18)][usize::from(cell.byte - b'@')]
+                } else {
+                    cell.byte
+                };
+            write_glyph_byte(output, byte);
+        }
+        // Preserve the original renderer’s reset after each nonempty glyph.
+        if last_color.is_some() {
+            output.extend_from_slice(options.color.reset());
+        }
+    }
+
+    // A carriage return advances by the declared height, so the next line
+    // can overlap the previous line's descender rows.
+    fn render_lines(
+        &self,
+        text: &str,
+        options: RenderOptions,
+        mut write_glyph_byte: impl FnMut(&mut Vec<u8>, u8),
+    ) -> Vec<u8> {
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        let blank = Cell {
+            byte: b' ',
+            color: 0,
+            opaque: false,
+        };
+        let mut canvas: Vec<Vec<Cell>> = Vec::new();
+        let mut y = 0;
+        for line in normalized.split('\n') {
+            let glyphs: Vec<_> = line.bytes().filter_map(|byte| self.glyph(byte)).collect();
+            let width: usize = glyphs.iter().map(|g| g.width + self.spacing).sum();
+            let height = glyphs.iter().map(|g| g.height).max().unwrap_or(0);
+            let baseline = glyphs.iter().map(|g| g.baseline_height).max().unwrap_or(0);
+            let available = options.width.saturating_sub(width);
+            let padding = match options.alignment {
+                Alignment::Left => 0,
+                Alignment::Center => available / 2,
+                Alignment::Right => available,
+            };
+            canvas.resize_with(canvas.len().max(y + height), Vec::new);
+            for row in &mut canvas[y..y + height] {
+                row.resize(row.len().max(padding + width), blank);
+            }
+            let mut x = padding;
+            for glyph in glyphs {
+                for row in 0..glyph.height {
+                    for (col, &cell) in glyph.row(row).iter().enumerate() {
+                        if cell.opaque {
+                            canvas[y + row][x + col] = cell;
+                        }
+                    }
+                }
+                x += glyph.width + self.spacing;
+            }
+            y += baseline.max(1);
+        }
+        let mut output = Vec::new();
+        for row in canvas {
+            for run in row.chunk_by(|a, b| a.opaque == b.opaque) {
+                if run[0].opaque {
+                    self.write_cells(run, options, &mut output, &mut write_glyph_byte);
+                } else {
+                    output.resize(output.len() + run.len(), b' ');
+                }
+            }
+            output.extend_from_slice(options.color.reset());
             output.push(b'\n');
         }
         output

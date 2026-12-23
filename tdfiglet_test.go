@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -263,8 +264,8 @@ func TestTheDrawDescenders(t *testing.T) {
 		font, glyph string
 		height      int
 	}{
-		{"fraktur", "g", 12}, {"fraktur", "i", 12}, {"fraktur", "k", 12}, {"fraktur", "x", 10},
-		{"kevin1", "&", 3}, {"keys", "&", 3}, {"smat", "Q", 6}, {"metal", ",", 7},
+		{"fraktur", "g", 15}, {"fraktur", "i", 12}, {"fraktur", "k", 12}, {"fraktur", "x", 11},
+		{"smat", "Q", 6}, {"metal", ",", 7},
 	} {
 		f, err := tdfiglet.LoadFontFile(filepath.Join("fonts", tc.font+".tdf"))
 		if err != nil {
@@ -274,6 +275,62 @@ func TestTheDrawDescenders(t *testing.T) {
 		if strings.Count(out, "\n") != tc.height || strings.Contains(out, "&") {
 			t.Errorf("%s %q: %q", tc.font, tc.glyph, out)
 		}
+	}
+}
+
+func TestAmpersandKeycaps(t *testing.T) {
+	for _, name := range []string{"kevin1", "keys"} {
+		font, err := tdfiglet.LoadFontFile(filepath.Join("fonts", name+".tdf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, suffix := range []string{"", "\nA"} {
+			want := strings.ReplaceAll(font.Render("%"+suffix), "%", "&")
+			if got := font.Render("&" + suffix); got != want {
+				t.Errorf("%s: ampersand keycap differs from percent keycap: %q", name, got)
+			}
+		}
+	}
+}
+
+func TestTheDrawDescenderCarriageReturn(t *testing.T) {
+	// TheDraw advances one row for A, leaving ABC on the following row.
+	// B's transparent space preserves A, its solid space erases B, and X
+	// replaces C.
+	first := []byte{3, 1, 'T', 'O', 'P', '\r', 'A', 'B', 'C', '&', 0}
+	second := []byte{3, 1, ' ', 0xff, 'X', 0}
+	block := fontBlock("Overlap", 1, append(first, second...))
+	binary.LittleEndian.PutUint16(block[25+2*int('B'-'!'):], uint16(len(first)))
+	raw := append([]byte("\x13TheDraw FONTS file\x1a"), block...)
+	font, err := tdfiglet.LoadFont(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	strip := regexp.MustCompile("\x1b\\[[0-9;]*m")
+	options := tdfiglet.RenderOptions{Background: tdfiglet.BackgroundFromFont()}
+	for _, input := range []string{"A\nB", "A\r\nB", "A\rB"} {
+		got := font.RenderWith(input, options)
+		if plain := strip.ReplaceAllString(got, ""); plain != "TOP \nA X \n" {
+			t.Fatalf("unexpected carriage return output: %q", plain)
+		}
+		if _, err := os.Stat(cFigletBin); err == nil {
+			path := filepath.Join(t.TempDir(), "overlap.tdf")
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(cFigletBin, "-f", path, input).CombinedOutput()
+			if err != nil || normalizeCOutput(got) != normalizeCOutput(string(out)) {
+				t.Fatalf("C parity: %v: %q vs %q", err, out, got)
+			}
+		}
+	}
+	fraktur, err := tdfiglet.LoadFontFile("fonts/fraktur.tdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strip.ReplaceAllString(fraktur.Render("tag"), ""), "\n")
+	if len(rows) != 16 || !strings.Contains(rows[3], "uL") || !strings.Contains(rows[14], "^\"===*\"") {
+		t.Fatalf("incorrect Fraktur alignment: %q", rows)
 	}
 }
 

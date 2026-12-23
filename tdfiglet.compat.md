@@ -101,23 +101,22 @@ Per `THEDRAW.DOC` (page 114, *RESERVED CHARACTERS*):
 - In `TDFONTS.EXE`, `&` (`0x26`) marks descender lines (typically on `$ , ; _ Q g j p q y`).
 - When `TDFONTS.EXE` encodes a glyph, **lines marked with `&` are excluded from the glyph header's `height` byte (`slice[1]`)**, and each descender line ends with a bare single byte `0x26` immediately before `0x0D` (or `0x00` on the final line).
 - **Why lookahead (`next == 0x0D || next == 0x00`) is required:**
-  - Six color fonts in `fonts/` use bare `0x26` before `0x0D`/`0x00`:
+  - Four color font files in `fonts/` use bare `0x26` before `0x0D`/`0x00`:
     - `metal.tdf` (`,`, `;`) — intentional descenders
     - `smat.tdf` (`$`, `,`, `Q`, `q`) — intentional descenders
     - `atlansmx.tdf` (`Q`, `q`) — intentional descenders
-    - `fraktur.tdf` (`g`, `i`, `k`, `x`) — literal `&` in source art triggered `TDFONTS.EXE`'s descender marker
-    - `kevin1.tdf` (`&`) and `keys.tdf` (`&`) — literal `&` in the `&` keycap triggered `TDFONTS.EXE`'s descender marker
-  - One color font in `fonts/` (`dolcex.tdf`) contains 8 literal `&` cells paired with real color bytes (neither `0x0D` nor `0x00`). Checking `ch == 0x26 && hasNext && (next == 0x0D || next == 0x00)` handles **both** cases cleanly without corrupting `dolcex.tdf`.
+    - `fraktur.tdf` — the original conversion marked literal ampersands in `g`, `i`, `k`, and `x`. The repaired file tags actual descenders beneath the 12-row body.
+  - The color font `dolcex.tdf` contains 8 literal `&` cells paired with real color bytes (neither `0x0D` nor `0x00`). The repaired `kevin1.tdf` and `keys.tdf` each encode a centered literal ampersand with attribute `0x1F`, restoring the three-row keycap. Checking `ch == 0x26 && hasNext && (next == 0x0D || next == 0x00)` handles **both** cases cleanly without corrupting literal ampersands.
 - **Actual height calculation (CRITICAL):**
   - Because `slice[1]` excludes descender rows, the true row count of a glyph is:
     ```text
     actualHeight = max(declaredHeight, maxRowSeen + 1)
     ```
     (If the stream has no tokens at all, `actualHeight = declaredHeight`.)
-  - Example: `fraktur.tdf`'s `'g'` declares `width = 11, height = 6`, yet encodes **12 rows** (`row = 0..11`). `smat.tdf`'s `'Q'` declares `height = 5`, yet encodes **6 rows**. `kevin1.tdf`'s `'&'` declares `height = 1`, yet encodes **3 rows**.
+  - Example: repaired `fraktur.tdf`'s `'g'` declares `width = 11, height = 12`, yet encodes **15 rows** (`row = 0..14`). `smat.tdf`'s `'Q'` declares `height = 5`, yet encodes **6 rows**.
   - **Two-pass or dynamic allocation is required:** You must compute each glyph's `actualHeight` (and therefore `Font.Height = max(glyph.actualHeight)`) *before* allocating fixed `width * Font.Height` cell buffers, OR parse each glyph into dynamically grown rows and then pad all glyphs to `Font.Height`.
   - `Glyph.Height` MUST store `actualHeight` (not just `slice[1]`), because `renderString` / `render_bytes` computes `maxHeight = max(g.Height)` over the rendered string's glyphs. If `Glyph.Height` remained `slice[1]`, rendering `"g"` in `fraktur.tdf` or `"Q"` in `smat.tdf` alone would clip off every descender row.
-  - **Baseline alignment note:** `TDFONTS.EXE` already top-pads shorter glyphs with leading `0x0D`s (e.g., `metal.tdf`'s `','` starts with four leading `0x0D`s so it sits on row 4..6 aligned with 6-row capitals). Top-aligning at `row = 0` matches `TDFONTS.EXE` once `Glyph.Height` includes descenders.
+  - **Baseline alignment and carriage returns:** `THEDRAW.EXE` 4.63 was tested directly in DOSBox-X. Glyphs start at row 0 relative to the current line, regardless of their declared height. Retain the declared height independently of the actual height and advance a carriage return by the maximum declared height of the glyphs on that line. Draw subsequent lines over the existing canvas, preserving descenders through transparent spaces and overwriting them with solid spaces or visible glyph cells. See [463-compat.md](463-compat.md) for the Fraktur font repair.
 
 ### 2.5 Solid Space Normalization (`0xF7` and `0xFF`)
 - `THEDRAW.DOC` (page 114) documents `0xF7` (`≈` in CP437) as the solid/opaque space character entered with `Shift-Space` in `TDFONTS.EXE`.
@@ -232,8 +231,7 @@ Apply this exact algorithm to **C (`readchar` / `loadfont`)**, **Go (`parseFont`
      - Track `row` starting at `0`, incrementing on every `0x0D` (after skipping `0x26` descender markers).
      - Track whether any cell was written on `row` (or simply `actualHeight = max(declaredHeight, row + 1)` — wait: check trailing `0x0D` before `0x00`!).
      - **Edge case check for trailing `0x0D` before `0x00`:** If a glyph ends with `0x0D 0x00` (a trailing carriage return right before EOF with no cells written on that final empty row), `actualHeight` should be `max(declaredHeight, lastRowWithCellsOrNonTrailing + 1)`. Concretely: track `maxRow := 0`; whenever a cell is written at `row` (before `col` overflow clipping or within `col < width`), set `if row+1 > maxRow { maxRow = row + 1 }`; then `glyphHeight = max(declaredHeight, maxRow)`.
-       - Verify on `fraktur.tdf` `'g'`: `declaredHeight = 6`, cells written on `row = 0..11` → `maxRow = 12` → `glyphHeight = 12`.
-       - Verify on `kevin1.tdf` `'&'`: `declaredHeight = 1`, cells written on `row = 0..2` → `maxRow = 3` → `glyphHeight = 3`.
+       - Verify on repaired `fraktur.tdf` `'g'`: `declaredHeight = 12`, cells written on `row = 3..14` → `maxRow = 15` → `glyphHeight = 15`.
        - Verify on `smat.tdf` `'Q'`: `declaredHeight = 5`, cells written on `row = 0..5` → `maxRow = 6` → `glyphHeight = 6`.
        - Verify on blank/space-like glyphs: `maxRow = 0` → `glyphHeight = declaredHeight`.
    - Set `Font.Height = max(glyph.Height)` across all defined glyphs, and ensure every glyph's `Cells` buffer has `width * Font.Height` cells (pre-filled with blank spaces `(' ', 0)`).
@@ -360,9 +358,9 @@ Both `TestCompareCImplementation` (1,071 fonts live against `c-impl/tdfiglet`) a
 ### 4.3 New Unit & Integration Tests to Add (Go & Rust)
 
 1. **Descender marker & height tests:**
-   - `fraktur.tdf` `'g'`: `Glyph.Height == 12` (header was `6`), row 6 renders `"888 .888E  "`, rows 7–11 render the complete descender ending with `" ^\"===*\"`  "`, and no magenta `&` (`;35` / `95`) appears.
-   - `fraktur.tdf` `'i'`, `'k'`, `'x'`: all render full heights (`12`, `12`, `10`) with no stray `&`.
-   - `kevin1.tdf` `'&'` and `keys.tdf` `'&'`: `Glyph.Height == 3` (header was `1`), renders all 3 rows of the box (`┌───┐`, `│  │`, `└───┘`).
+   - `fraktur.tdf` `'g'`: `Glyph.Height == 15`, the artwork begins at row 3, and the final three rows are tagged descenders.
+   - `fraktur.tdf` `'i'`, `'k'`, `'x'`: render full heights (`12`, `12`, `11`) with no stray `&`.
+   - Repaired `kevin1.tdf` and `keys.tdf`: `'&'` declares and renders three rows (`┌───┐`, `│ & │`, `└───┘`), with the same colors and carriage-return advance as the percent keycap.
    - `smat.tdf` `'Q'` and `metal.tdf` `','`: descender row renders when rendering `"Q"` or `","` alone.
    - `dolcex.tdf`: literal `&` cells with normal color bytes remain intact (regression test for lookahead).
 
