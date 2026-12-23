@@ -78,13 +78,27 @@ const (
 	EncodingASCII
 )
 
+// BlinkMode interprets VGA attribute bit 7 in ANSI output.
+type BlinkMode int
+
+const (
+	BlinkIgnore BlinkMode = iota
+	BlinkANSI
+	BlinkIceColor
+)
+
 // RenderOptions configures text output. Zero values use library defaults
 // (left justify, width 80, ANSI color, Unicode encoding, terminal background).
 type RenderOptions struct {
-	Justify  Justify
-	Width    int
-	Color    ColorFormat
-	Encoding Encoding
+	// OutlineStyle selects a TheDraw style (0–18); nil uses style 9.
+	OutlineStyle *int
+	// Foreground overrides the ANSI light gray foreground of block and outline fonts.
+	Foreground *Color
+	Blink      BlinkMode
+	Justify    Justify
+	Width      int
+	Color      ColorFormat
+	Encoding   Encoding
 	// Background controls replacement of ANSI background color zero.
 	Background Background
 }
@@ -111,16 +125,10 @@ var (
 	bgANSI = [8]int{40, 44, 42, 46, 41, 45, 43, 47}
 	fgMIRC = [16]int{1, 2, 3, 10, 5, 6, 7, 15, 14, 12, 9, 11, 4, 13, 8, 0}
 	bgMIRC = [16]int{1, 2, 3, 10, 5, 6, 7, 15, 14, 12, 9, 11, 4, 13, 8, 0}
-
-	cp437 = charmap.CodePage437.NewDecoder()
 )
 
 func ibmToUTF8(ch byte) string {
-	r, _ := cp437.Bytes([]byte{ch})
-	if len(r) == 0 {
-		return " "
-	}
-	return string(r)
+	return string(charmap.CodePage437.DecodeByte(ch))
 }
 
 func cellChar(ch byte, enc Encoding) string {
@@ -130,21 +138,59 @@ func cellChar(ch byte, enc Encoding) string {
 	if enc == EncodingUnicode {
 		return ibmToUTF8(ch)
 	}
-	return string(ch)
+	return string([]byte{ch})
 }
 
-func colorSeq(color uint8, opt RenderOptions) string {
+// TheDraw 4.63 outline tables, with the solid-space entry normalized.
+var outlineStyles = [19][16]byte{
+	{0x20, 0xc4, 0xc4, 0xb3, 0xb3, 0xda, 0xbf, 0xda, 0xbf, 0xc0, 0xd9, 0xc0, 0xd9, 0xb4, 0xc3, 0x20},
+	{0x20, 0xcd, 0xc4, 0xb3, 0xb3, 0xd5, 0xb8, 0xda, 0xbf, 0xd4, 0xbe, 0xc0, 0xd9, 0xb5, 0xc3, 0x20},
+	{0x20, 0xc4, 0xcd, 0xb3, 0xb3, 0xda, 0xbf, 0xd5, 0xb8, 0xc0, 0xd9, 0xd4, 0xbe, 0xb4, 0xc6, 0x20},
+	{0x20, 0xcd, 0xcd, 0xb3, 0xb3, 0xd5, 0xb8, 0xd5, 0xb8, 0xd4, 0xbe, 0xd4, 0xbe, 0xb5, 0xc6, 0x20},
+	{0x20, 0xc4, 0xc4, 0xba, 0xb3, 0xd6, 0xbf, 0xda, 0xb7, 0xc0, 0xbd, 0xd3, 0xd9, 0xb6, 0xc3, 0x20},
+	{0x20, 0xcd, 0xc4, 0xba, 0xb3, 0xc9, 0xb8, 0xda, 0xb7, 0xd4, 0xbc, 0xd3, 0xd9, 0xb9, 0xc3, 0x20},
+	{0x20, 0xc4, 0xcd, 0xba, 0xb3, 0xd6, 0xbf, 0xd5, 0xbb, 0xc0, 0xbd, 0xc8, 0xbe, 0xb6, 0xc6, 0x20},
+	{0x20, 0xcd, 0xcd, 0xba, 0xb3, 0xc9, 0xb8, 0xd5, 0xbb, 0xd4, 0xbc, 0xc8, 0xbe, 0xb9, 0xc6, 0x20},
+	{0x20, 0xc4, 0xc4, 0xb3, 0xba, 0xda, 0xb7, 0xd6, 0xbf, 0xd3, 0xd9, 0xc0, 0xbd, 0xb4, 0xc7, 0x20},
+	{0x20, 0xcd, 0xc4, 0xb3, 0xba, 0xd5, 0xbb, 0xd6, 0xbf, 0xc8, 0xbe, 0xc0, 0xbd, 0xb5, 0xc7, 0x20},
+	{0x20, 0xc4, 0xcd, 0xb3, 0xba, 0xda, 0xb7, 0xc9, 0xb8, 0xd3, 0xd9, 0xd4, 0xbc, 0xb4, 0xcc, 0x20},
+	{0x20, 0xcd, 0xcd, 0xb3, 0xba, 0xd5, 0xbb, 0xc9, 0xb8, 0xc8, 0xbe, 0xd4, 0xbc, 0xb5, 0xcc, 0x20},
+	{0x20, 0xc4, 0xc4, 0xba, 0xba, 0xd6, 0xb7, 0xd6, 0xb7, 0xd3, 0xbd, 0xd3, 0xbd, 0xb6, 0xc7, 0x20},
+	{0x20, 0xcd, 0xc4, 0xba, 0xba, 0xc9, 0xbb, 0xd6, 0xb7, 0xc8, 0xbc, 0xd3, 0xbd, 0xb9, 0xc7, 0x20},
+	{0x20, 0xc4, 0xcd, 0xba, 0xba, 0xd6, 0xb7, 0xc9, 0xbb, 0xd3, 0xbd, 0xc8, 0xbc, 0xb6, 0xcc, 0x20},
+	{0x20, 0xcd, 0xcd, 0xba, 0xba, 0xc9, 0xbb, 0xc9, 0xbb, 0xc8, 0xbc, 0xc8, 0xbc, 0xb9, 0xcc, 0x20},
+	{0x20, 0xdc, 0xdc, 0xdb, 0xdb, 0xdc, 0xdc, 0xdc, 0xdc, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb, 0x20},
+	{0x20, 0xdf, 0xdf, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb, 0xdf, 0xdf, 0xdf, 0xdf, 0xdb, 0xdb, 0x20},
+	{0x20, 0xdf, 0xdc, 0xde, 0xdd, 0xde, 0xdd, 0xdc, 0xdc, 0xdf, 0xdf, 0xde, 0xdd, 0xdb, 0xdb, 0x20},
+}
+
+func colorSeq(color uint8, opt RenderOptions, kind FontType) string {
 	fg := int(color & 0x0f)
 	bg := int((color & 0xf0) >> 4)
+	if kind != FontTypeColor {
+		fg = 7
+		bg = 0
+	}
 	if opt.Color == ColorANSI {
-		if bg&0x07 == 0 {
-			ansi := opt.Background.ansi
-			if ansi == "" {
-				ansi = "49"
-			}
-			return fmt.Sprintf("\x1b[%d;%sm", fgANSI[fg], ansi)
+		foreground := fmt.Sprint(fgANSI[fg])
+		if kind != FontTypeColor && opt.Foreground != nil {
+			foreground = fmt.Sprintf("38;5;%d", *opt.Foreground)
 		}
-		return fmt.Sprintf("\x1b[%d;%dm", fgANSI[fg], bgANSI[bg&0x07])
+		background := fmt.Sprint(bgANSI[bg&7])
+		if bg&7 == 0 {
+			background = opt.Background.ansi
+			if background == "" {
+				background = "49"
+			}
+		}
+		if bg&8 != 0 && opt.Blink == BlinkIceColor {
+			background = fmt.Sprint(bgANSI[bg&7] + 60)
+		}
+		blink := ""
+		if opt.Blink == BlinkANSI && bg&8 != 0 {
+			blink = "5;"
+		}
+		return fmt.Sprintf("\x1b[%s%s;%sm", blink, foreground, background)
 	}
 	return fmt.Sprintf("\x03%d,%d", fgMIRC[fg], bgMIRC[bg])
 }
@@ -156,7 +202,7 @@ func colorReset(format ColorFormat) string {
 	return "\x03"
 }
 
-func renderRow(g *Glyph, row int, opt RenderOptions, b *strings.Builder) {
+func renderRow(g *Glyph, row int, opt RenderOptions, kind FontType, b *strings.Builder) {
 	if g == nil || g.Width == 0 {
 		return
 	}
@@ -168,10 +214,21 @@ func renderRow(g *Glyph, row int, opt RenderOptions, b *strings.Builder) {
 	for col := 0; col < int(g.Width); col++ {
 		cell := g.Cells[int(g.Width)*row+col]
 		if col == 0 || cell.Color != lastColor {
-			b.WriteString(colorSeq(cell.Color, opt))
+			if kind == FontTypeColor && opt.Color == ColorANSI && opt.Blink == BlinkANSI && col > 0 && lastColor&0x80 != 0 && cell.Color&0x80 == 0 {
+				b.WriteString("\x1b[25m")
+			}
+			b.WriteString(colorSeq(cell.Color, opt, kind))
 			lastColor = cell.Color
 		}
-		b.WriteString(cellChar(cell.Ch, opt.Encoding))
+		ch := cell.Ch
+		if kind == FontTypeOutline && ch >= '@' && ch <= 'O' {
+			style := 9
+			if opt.OutlineStyle != nil {
+				style = min(18, max(0, *opt.OutlineStyle))
+			}
+			ch = outlineStyles[style][ch-'@']
+		}
+		b.WriteString(cellChar(ch, opt.Encoding))
 	}
 	b.WriteString(colorReset(opt.Color))
 }
@@ -190,10 +247,7 @@ func renderString(text string, font *Font, opt RenderOptions) string {
 		if int(g.Height) > maxHeight {
 			maxHeight = int(g.Height)
 		}
-		lineWidth += int(g.Width)
-		if lineWidth+1 < length {
-			lineWidth += int(font.Spacing)
-		}
+		lineWidth += int(g.Width) + int(font.Spacing)
 	}
 
 	padding := 0
@@ -215,7 +269,7 @@ func renderString(text string, font *Font, opt RenderOptions) string {
 			if g == nil {
 				continue
 			}
-			renderRow(g, row, opt, &b)
+			renderRow(g, row, opt, font.Type, &b)
 			b.WriteString(colorReset(opt.Color))
 			b.WriteString(strings.Repeat(" ", int(font.Spacing)))
 		}

@@ -1,6 +1,6 @@
 # tdfiglet
 
-A Go library for rendering large ASCII art text using [TheDraw](https://en.wikipedia.org/wiki/TheDraw) color font (`.tdf`) files.
+A Go library for rendering large ASCII art text using [TheDraw](https://en.wikipedia.org/wiki/TheDraw) font (`.tdf`) files.
 
 ![ticcol](img/ticcol.png)
 
@@ -8,7 +8,7 @@ The [Rust version](rust/README.md) is available in `rust/`.
 
 ## Features
 
-- Load TheDraw FONTS (`.tdf`) color bitmap fonts
+- Load TheDraw FONTS (`.tdf`) outline, block, and color bitmap fonts
 - Per-glyph foreground and background colors
 - ANSI terminal escape sequences or mIRC color codes
 - CP437 to UTF-8 conversion for Unicode terminals, or raw IBM bytes
@@ -74,9 +74,11 @@ named ANSI color. The `Color` type provides all 16 standard ANSI colors and
 `tdfiglet.Color(123)` for any index from the terminal's 256-color palette.
 Other font colors and mIRC rendering are unaffected.
 
+Outline fonts default to TheDraw style 9. Set `OutlineStyle` to a pointer to an integer from 0 through 18 to select a different style. Outline and block fonts use light gray foreground by default, with an optional `Foreground` palette color for ANSI output. Set `Blink` to `BlinkANSI` or `BlinkIceColor` to interpret VGA attribute bit 7. The default `BlinkIgnore` leaves ANSI blinking disabled.
+
 ## Fonts
 
-This library reads TheDraw color font files (type 2). Fonts are not embedded in the library, but you can copy those you want to use from the [fonts](fonts) directory.
+This library reads all three TheDraw font types. `LoadFontFile` and `LoadFont` load the first font in a bundle. Use `LoadFontsFile` or `LoadFonts` to load all fonts. Fonts are not embedded in the library, but you can copy those you want to use from the [fonts](fonts) directory.
 
 Supported characters are the 94 printable ASCII glyphs (`!` through `~`).
 

@@ -1,6 +1,6 @@
 use std::io::Write as _;
 
-use crate::Font;
+use crate::{Font, FontType};
 
 const ANSI_FOREGROUND: [u8; 16] = [
     30, 34, 32, 36, 31, 35, 33, 37, 90, 94, 92, 96, 91, 95, 93, 97,
@@ -85,6 +85,15 @@ pub enum Background {
     Custom(Color),
 }
 
+/// Interpretation of VGA attribute bit 7 in ANSI output.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlinkMode {
+    #[default]
+    Ignore,
+    Ansi,
+    IceColor,
+}
+
 /// Layout and color settings for rendered text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RenderOptions {
@@ -94,6 +103,11 @@ pub struct RenderOptions {
     pub color: ColorFormat,
     /// Replacement for ANSI background color zero.
     pub background: Background,
+    /// TheDraw outline style (0–18, default 9).
+    pub outline_style: usize,
+    /// ANSI foreground for block and outline fonts (default light gray).
+    pub foreground: Option<Color>,
+    pub blink: BlinkMode,
 }
 
 impl Default for RenderOptions {
@@ -103,6 +117,9 @@ impl Default for RenderOptions {
             width: 80,
             color: ColorFormat::Ansi,
             background: Background::default(),
+            outline_style: 9,
+            foreground: None,
+            blink: BlinkMode::Ignore,
         }
     }
 }
@@ -154,12 +171,30 @@ impl Font {
                 let mut last_color = None;
                 for cell in glyph.row(row) {
                     if last_color != Some(cell.color) {
-                        options
-                            .color
-                            .write_escape(&mut output, cell.color, options.background);
+                        if self.font_type() == FontType::Color
+                            && options.color == ColorFormat::Ansi
+                            && options.blink == BlinkMode::Ansi
+                            && last_color.is_some_and(|color| color & 0x80 != 0)
+                            && cell.color & 0x80 == 0
+                        {
+                            output.extend_from_slice(b"\x1b[25m");
+                        }
+                        options.color.write_escape(
+                            &mut output,
+                            cell.color,
+                            options,
+                            self.font_type(),
+                        );
                         last_color = Some(cell.color);
                     }
-                    write_glyph_byte(&mut output, cell.byte);
+                    let byte = if self.font_type() == FontType::Outline
+                        && (b'@'..=b'O').contains(&cell.byte)
+                    {
+                        OUTLINE_STYLES[options.outline_style.min(18)][usize::from(cell.byte - b'@')]
+                    } else {
+                        cell.byte
+                    };
+                    write_glyph_byte(&mut output, byte);
                 }
                 // Preserve the original renderer’s reset after each nonempty glyph.
                 if last_color.is_some() {
@@ -176,28 +211,35 @@ impl Font {
 }
 
 impl ColorFormat {
-    fn write_escape(self, output: &mut Vec<u8>, color: u8, background: Background) {
-        let fg = usize::from(color & 0x0f);
-        let bg = usize::from(color >> 4);
+    fn write_escape(self, output: &mut Vec<u8>, color: u8, options: RenderOptions, kind: FontType) {
+        let (fg, bg) = if kind == FontType::Color {
+            (usize::from(color & 15), usize::from(color >> 4))
+        } else {
+            (7, 0)
+        };
         match self {
-            Self::Ansi if bg & 0x07 == 0 => match background {
-                Background::TerminalDefault => write!(output, "\x1b[{};49m", ANSI_FOREGROUND[fg]),
-                Background::FontDefined => write!(output, "\x1b[{};40m", ANSI_FOREGROUND[fg]),
-                Background::Custom(color) => {
-                    write!(
-                        output,
-                        "\x1b[{};48;5;{}m",
-                        ANSI_FOREGROUND[fg],
-                        color.index()
-                    )
+            Self::Ansi => {
+                output.extend_from_slice(b"\x1b[");
+                if options.blink == BlinkMode::Ansi && bg & 8 != 0 {
+                    output.extend_from_slice(b"5;");
                 }
-            },
-            Self::Ansi => write!(
-                output,
-                "\x1b[{};{}m",
-                ANSI_FOREGROUND[fg],
-                ANSI_BACKGROUND[bg & 0x07]
-            ),
+                if let Some(color) = options.foreground.filter(|_| kind != FontType::Color) {
+                    write!(output, "38;5;{};", color.index()).unwrap();
+                } else {
+                    write!(output, "{};", ANSI_FOREGROUND[fg]).unwrap();
+                }
+                if options.blink == BlinkMode::IceColor && bg & 8 != 0 {
+                    write!(output, "{}m", ANSI_BACKGROUND[bg & 7] + 60)
+                } else if bg & 7 == 0 {
+                    match options.background {
+                        Background::TerminalDefault => write!(output, "49m"),
+                        Background::FontDefined => write!(output, "40m"),
+                        Background::Custom(color) => write!(output, "48;5;{}m", color.index()),
+                    }
+                } else {
+                    write!(output, "{}m", ANSI_BACKGROUND[bg & 7])
+                }
+            }
             Self::Mirc => write!(output, "\x03{},{:02}", MIRC_COLORS[fg], MIRC_COLORS[bg]),
         }
         .expect("writing to a Vec cannot fail");
@@ -227,4 +269,84 @@ const CP437_HIGH: [char; 128] = [
     '╠', '═', '╬', '╧', '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐',
     '▀', 'α', 'ß', 'Γ', 'π', 'Σ', 'σ', 'µ', 'τ', 'Φ', 'Θ', 'Ω', 'δ', '∞', 'φ', 'ε', '∩', '≡', '±',
     '≥', '≤', '⌠', '⌡', '÷', '≈', '°', '∙', '·', '√', 'ⁿ', '²', '■', '\u{a0}',
+];
+
+// TheDraw 4.63 outline tables, with solid space normalized.
+const OUTLINE_STYLES: [[u8; 16]; 19] = [
+    [
+        0x20, 0xc4, 0xc4, 0xb3, 0xb3, 0xda, 0xbf, 0xda, 0xbf, 0xc0, 0xd9, 0xc0, 0xd9, 0xb4, 0xc3,
+        0x20,
+    ],
+    [
+        0x20, 0xcd, 0xc4, 0xb3, 0xb3, 0xd5, 0xb8, 0xda, 0xbf, 0xd4, 0xbe, 0xc0, 0xd9, 0xb5, 0xc3,
+        0x20,
+    ],
+    [
+        0x20, 0xc4, 0xcd, 0xb3, 0xb3, 0xda, 0xbf, 0xd5, 0xb8, 0xc0, 0xd9, 0xd4, 0xbe, 0xb4, 0xc6,
+        0x20,
+    ],
+    [
+        0x20, 0xcd, 0xcd, 0xb3, 0xb3, 0xd5, 0xb8, 0xd5, 0xb8, 0xd4, 0xbe, 0xd4, 0xbe, 0xb5, 0xc6,
+        0x20,
+    ],
+    [
+        0x20, 0xc4, 0xc4, 0xba, 0xb3, 0xd6, 0xbf, 0xda, 0xb7, 0xc0, 0xbd, 0xd3, 0xd9, 0xb6, 0xc3,
+        0x20,
+    ],
+    [
+        0x20, 0xcd, 0xc4, 0xba, 0xb3, 0xc9, 0xb8, 0xda, 0xb7, 0xd4, 0xbc, 0xd3, 0xd9, 0xb9, 0xc3,
+        0x20,
+    ],
+    [
+        0x20, 0xc4, 0xcd, 0xba, 0xb3, 0xd6, 0xbf, 0xd5, 0xbb, 0xc0, 0xbd, 0xc8, 0xbe, 0xb6, 0xc6,
+        0x20,
+    ],
+    [
+        0x20, 0xcd, 0xcd, 0xba, 0xb3, 0xc9, 0xb8, 0xd5, 0xbb, 0xd4, 0xbc, 0xc8, 0xbe, 0xb9, 0xc6,
+        0x20,
+    ],
+    [
+        0x20, 0xc4, 0xc4, 0xb3, 0xba, 0xda, 0xb7, 0xd6, 0xbf, 0xd3, 0xd9, 0xc0, 0xbd, 0xb4, 0xc7,
+        0x20,
+    ],
+    [
+        0x20, 0xcd, 0xc4, 0xb3, 0xba, 0xd5, 0xbb, 0xd6, 0xbf, 0xc8, 0xbe, 0xc0, 0xbd, 0xb5, 0xc7,
+        0x20,
+    ],
+    [
+        0x20, 0xc4, 0xcd, 0xb3, 0xba, 0xda, 0xb7, 0xc9, 0xb8, 0xd3, 0xd9, 0xd4, 0xbc, 0xb4, 0xcc,
+        0x20,
+    ],
+    [
+        0x20, 0xcd, 0xcd, 0xb3, 0xba, 0xd5, 0xbb, 0xc9, 0xb8, 0xc8, 0xbe, 0xd4, 0xbc, 0xb5, 0xcc,
+        0x20,
+    ],
+    [
+        0x20, 0xc4, 0xc4, 0xba, 0xba, 0xd6, 0xb7, 0xd6, 0xb7, 0xd3, 0xbd, 0xd3, 0xbd, 0xb6, 0xc7,
+        0x20,
+    ],
+    [
+        0x20, 0xcd, 0xc4, 0xba, 0xba, 0xc9, 0xbb, 0xd6, 0xb7, 0xc8, 0xbc, 0xd3, 0xbd, 0xb9, 0xc7,
+        0x20,
+    ],
+    [
+        0x20, 0xc4, 0xcd, 0xba, 0xba, 0xd6, 0xb7, 0xc9, 0xbb, 0xd3, 0xbd, 0xc8, 0xbc, 0xb6, 0xcc,
+        0x20,
+    ],
+    [
+        0x20, 0xcd, 0xcd, 0xba, 0xba, 0xc9, 0xbb, 0xc9, 0xbb, 0xc8, 0xbc, 0xc8, 0xbc, 0xb9, 0xcc,
+        0x20,
+    ],
+    [
+        0x20, 0xdc, 0xdc, 0xdb, 0xdb, 0xdc, 0xdc, 0xdc, 0xdc, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb,
+        0x20,
+    ],
+    [
+        0x20, 0xdf, 0xdf, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb, 0xdf, 0xdf, 0xdf, 0xdf, 0xdb, 0xdb,
+        0x20,
+    ],
+    [
+        0x20, 0xdf, 0xdc, 0xde, 0xdd, 0xde, 0xdd, 0xdc, 0xdc, 0xdf, 0xdf, 0xde, 0xdd, 0xdb, 0xdb,
+        0x20,
+    ],
 ];

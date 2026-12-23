@@ -4,5 +4,5 @@
 mod font;
 mod render;
 
-pub use font::{Font, FontError};
-pub use render::{Alignment, Background, Color, ColorFormat, RenderOptions};
+pub use font::{Font, FontError, FontType};
+pub use render::{Alignment, Background, BlinkMode, Color, ColorFormat, RenderOptions};

@@ -115,7 +115,6 @@ func run(ctx context.Context) error {
 		if err != nil {
 			return poop.ChainWith(err, font)
 		}
-		defer func() { _ = w.Close() }()
 
 		if err := json.NewEncoder(w).Encode(
 			fixture{
@@ -124,6 +123,10 @@ func run(ctx context.Context) error {
 				Expected: compressed.Bytes(),
 			},
 		); err != nil {
+			_ = w.Close()
+			return poop.ChainWith(err, font)
+		}
+		if err := w.Close(); err != nil {
 			return poop.ChainWith(err, font)
 		}
 	}

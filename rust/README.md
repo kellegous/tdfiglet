@@ -1,6 +1,6 @@
 # tdfiglet
 
-Render large, colorful text using TheDraw color bitmap fonts (`.tdf`, type 2).
+Render large, colorful text using TheDraw outline, block, and color bitmap fonts (`.tdf`).
 Provide a font file from the repository's `fonts/` directory or from your
 application's assets.
 
@@ -24,6 +24,8 @@ fn main() -> Result<(), tdfiglet::FontError> {
 ```
 
 Use `Font::from_bytes` for embedded assets or `Font::from_reader` for streams.
+These loaders return the first font in a bundle. Use `Font::all_from_path`,
+`Font::all_from_bytes`, or `Font::all_from_reader` to load every font.
 `ColorFormat::Mirc` emits mIRC color codes. The default is ANSI. The renderer
 skips input characters absent from the font, including spaces. Font spacing
 is applied after each rendered glyph.
@@ -34,6 +36,12 @@ ANSI black, or `Background::Custom(Color::Blue)` to use a named ANSI color.
 `Color` provides all 16 standard ANSI colors and `Color::Indexed(123)` for any
 index from the terminal's 256-color palette. Other font colors and mIRC rendering
 are unaffected.
+
+Outline fonts default to TheDraw style 9. Set `RenderOptions::outline_style`
+to a style from 0 through 18. Outline and block fonts use light gray foreground
+by default, with an optional ANSI `foreground` palette color. `BlinkMode::Ansi`
+enables VGA blinking and `BlinkMode::IceColor` enables bright backgrounds.
+The default `BlinkMode::Ignore` leaves ANSI blinking disabled.
 
 `Font::render` and `Font::render_with` return UTF-8 strings.
 `Font::render_cp437` returns a byte vector for consumers that expect raw CP437.

@@ -24,10 +24,19 @@ pub(crate) struct Glyph {
     pub(crate) cells: Vec<Cell>,
 }
 
-/// A parsed TheDraw color font.
+/// The glyph encoding used by a TheDraw font.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FontType {
+    Outline,
+    Block,
+    Color,
+}
+
+/// A parsed TheDraw font.
 #[derive(Clone, Debug)]
 pub struct Font {
     name: String,
+    kind: FontType,
     pub(crate) spacing: usize,
     height: usize,
     glyphs: [Option<Glyph>; GLYPH_COUNT],
@@ -45,6 +54,7 @@ pub enum FontError {
     InvalidGlyphOffset { glyph: char, offset: u16 },
     TruncatedGlyphHeader { glyph: char },
     MissingGlyphColor { glyph: char },
+    GlyphTooTall { glyph: char },
 }
 
 impl fmt::Display for FontError {
@@ -61,6 +71,7 @@ impl fmt::Display for FontError {
             Self::TruncatedGlyphHeader { glyph } => {
                 write!(f, "glyph {glyph:?} has a truncated header")
             }
+            Self::GlyphTooTall { glyph } => write!(f, "glyph {glyph:?} exceeds 255 rows"),
             Self::MissingGlyphColor { glyph } => {
                 write!(f, "glyph {glyph:?} is missing a color byte")
             }
@@ -84,32 +95,78 @@ impl From<io::Error> for FontError {
 }
 
 impl Font {
-    /// Loads a TheDraw color font from a file.
+    /// Loads a TheDraw font from a file.
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self, FontError> {
         Self::from_bytes(&fs::read(path)?)
     }
 
-    /// Reads a TheDraw color font from a stream.
+    /// Reads a TheDraw font from a stream.
     pub fn from_reader(mut reader: impl Read) -> Result<Self, FontError> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes)?;
         Self::from_bytes(&bytes)
     }
 
-    /// Parses a TheDraw color font from memory.
+    /// Parses a TheDraw font from memory.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, FontError> {
-        let (header, data) = bytes
-            .split_at_checked(DATA_START)
-            .ok_or(FontError::TruncatedHeader)?;
-        if !header.starts_with(MAGIC) {
+        Self::parse_fonts(bytes, true).map(|mut fonts| fonts.remove(0))
+    }
+
+    /// Loads every font in a TheDraw file.
+    pub fn all_from_path(path: impl AsRef<Path>) -> Result<Vec<Self>, FontError> {
+        Self::all_from_bytes(&fs::read(path)?)
+    }
+
+    /// Reads every font in a TheDraw stream.
+    pub fn all_from_reader(mut reader: impl Read) -> Result<Vec<Self>, FontError> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes)?;
+        Self::all_from_bytes(&bytes)
+    }
+
+    /// Parses every font block from memory.
+    pub fn all_from_bytes(bytes: &[u8]) -> Result<Vec<Self>, FontError> {
+        Self::parse_fonts(bytes, false)
+    }
+
+    fn parse_fonts(bytes: &[u8], first_only: bool) -> Result<Vec<Self>, FontError> {
+        if bytes.len() < DATA_START {
+            return Err(FontError::TruncatedHeader);
+        }
+        if !bytes.starts_with(MAGIC) {
             return Err(FontError::InvalidSignature);
         }
-        if header[41] != 2 {
-            return Err(FontError::UnsupportedFontType(header[41]));
+        let mut fonts = Vec::new();
+        let mut pos = 20;
+        while pos + 213 <= bytes.len() {
+            let header = &bytes[pos..pos + 213];
+            let size = usize::from(u16::from_le_bytes([header[23], header[24]]));
+            if pos != 20 && (!header.starts_with(b"\x55\xaa\x00\xff") || size == 0) {
+                break;
+            }
+            let end = if pos == 20 && size == 0 {
+                bytes.len()
+            } else {
+                (pos + 213 + size).min(bytes.len())
+            };
+            fonts.push(Self::parse_block(header, &bytes[pos + 213..end])?);
+            if first_only {
+                break;
+            }
+            pos = end;
         }
+        Ok(fonts)
+    }
 
-        let name_len = header[24];
-        let name_field = &header[25..41];
+    fn parse_block(header: &[u8], data: &[u8]) -> Result<Self, FontError> {
+        let kind = match header[21] {
+            0 => FontType::Outline,
+            1 => FontType::Block,
+            2 => FontType::Color,
+            other => return Err(FontError::UnsupportedFontType(other)),
+        };
+        let name_len = header[4];
+        let name_field = &header[5..21];
         let name_bytes = name_field
             .get(..usize::from(name_len))
             .ok_or(FontError::InvalidNameLength(name_len))?;
@@ -119,9 +176,9 @@ impl Font {
             .map(crate::render::decode_cp437)
             .collect();
 
-        let mut glyph_data = [None; GLYPH_COUNT];
+        let mut glyphs = std::array::from_fn(|_| None);
         let mut height = 0;
-        let (pairs, _) = header[OFFSETS_START..].as_chunks::<2>();
+        let (pairs, _) = header[25..].as_chunks::<2>();
         let offsets: [u16; GLYPH_COUNT] = std::array::from_fn(|i| u16::from_le_bytes(pairs[i]));
         for (index, &offset) in offsets.iter().enumerate() {
             if offset == u16::MAX {
@@ -144,21 +201,24 @@ impl Font {
             if entry.len() < 2 {
                 return Err(FontError::TruncatedGlyphHeader { glyph });
             }
-            height = height.max(usize::from(entry[1]));
-            glyph_data[index] = Some(entry);
+            let parsed = Glyph::parse(entry, kind, glyph)?;
+            height = height.max(parsed.height);
+            glyphs[index] = Some(parsed);
         }
-
-        let mut glyphs = std::array::from_fn(|_| None);
-        for (index, entry) in glyph_data.into_iter().enumerate() {
-            if let Some(bytes) = entry {
-                let glyph = char::from(FIRST_GLYPH + index as u8);
-                glyphs[index] = Some(Glyph::parse(bytes, height, glyph)?);
-            }
+        for glyph in glyphs.iter_mut().flatten() {
+            glyph.cells.resize(
+                glyph.width * height,
+                Cell {
+                    byte: b' ',
+                    color: 0,
+                },
+            );
         }
 
         Ok(Self {
             name,
-            spacing: usize::from(header[42]),
+            kind,
+            spacing: usize::from(header[22]),
             height,
             glyphs,
         })
@@ -169,7 +229,12 @@ impl Font {
         &self.name
     }
 
-    /// Returns the maximum height declared by any glyph, in rows.
+    /// Returns the font encoding.
+    pub fn font_type(&self) -> FontType {
+        self.kind
+    }
+
+    /// Returns the maximum actual glyph height, in rows.
     pub fn height(&self) -> usize {
         self.height
     }
@@ -186,21 +251,17 @@ impl Font {
 }
 
 impl Glyph {
-    fn parse(bytes: &[u8], font_height: usize, glyph: char) -> Result<Self, FontError> {
+    fn parse(bytes: &[u8], kind: FontType, glyph: char) -> Result<Self, FontError> {
         let width = usize::from(bytes[0]);
-        let height = usize::from(bytes[1]);
-        let mut cells = vec![
-            Cell {
-                byte: b' ',
-                color: 0
-            };
-            width * font_height
-        ];
+        let mut height = usize::from(bytes[1]);
+        let mut cells = Vec::new();
+        let blank = Cell {
+            byte: b' ',
+            color: 0,
+        };
         let mut row = 0;
         let mut col = 0;
-        let mut bytes = bytes[2..].iter().copied();
-
-        // Some fonts omit the terminator at a glyph boundary.
+        let mut bytes = bytes[2..].iter().copied().peekable();
         while let Some(byte) = bytes.next() {
             match byte {
                 0 => break,
@@ -208,11 +269,28 @@ impl Glyph {
                     row += 1;
                     col = 0;
                 }
+                b'&' if matches!(bytes.peek(), Some(b'\r' | 0)) => {}
                 _ => {
-                    let color = bytes.next().ok_or(FontError::MissingGlyphColor { glyph })?;
-                    if row < font_height && col < width {
+                    let color = if kind == FontType::Color {
+                        bytes.next().ok_or(FontError::MissingGlyphColor { glyph })?
+                    } else {
+                        0
+                    };
+                    height = height.max(row + 1);
+                    if height > 255 {
+                        return Err(FontError::GlyphTooTall { glyph });
+                    }
+                    if col < width {
+                        cells.resize(width * (row + 1), blank);
                         cells[row * width + col] = Cell {
-                            byte: if byte < b' ' { b' ' } else { byte },
+                            byte: if byte < b' '
+                                || byte == 0xf7
+                                || (kind != FontType::Color && byte == 0xff)
+                            {
+                                b' '
+                            } else {
+                                byte
+                            },
                             color,
                         };
                     }
@@ -220,7 +298,7 @@ impl Glyph {
                 }
             }
         }
-
+        cells.resize(width * height, blank);
         Ok(Self {
             width,
             height,

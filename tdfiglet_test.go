@@ -3,11 +3,13 @@ package tdfiglet_test
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -172,5 +174,203 @@ func TestRenderBackground(t *testing.T) {
 		if f.RenderWith("twenty", opts) != f.RenderWith("twenty", tdfiglet.RenderOptions{Color: tdfiglet.ColorMIRC}) {
 			t.Errorf("background mode %v changed mIRC rendering", tc.mode)
 		}
+	}
+}
+
+// fontBlock builds one block with a glyph shared by A and B.
+func fontBlock(name string, kind byte, glyph []byte) []byte {
+	hdr := make([]byte, 213)
+	copy(hdr, "\x55\xaa\x00\xff")
+	hdr[4] = byte(len(name))
+	copy(hdr[5:], name)
+	hdr[21], hdr[22] = kind, 1
+	binary.LittleEndian.PutUint16(hdr[23:], uint16(len(glyph)))
+	for i := 25; i < len(hdr); i++ {
+		hdr[i] = 0xff
+	}
+	for _, c := range []byte{'A', 'B'} {
+		binary.LittleEndian.PutUint16(hdr[25+2*int(c-'!'):], 0)
+	}
+	return append(hdr, glyph...)
+}
+
+func TestTheDrawFontBlocks(t *testing.T) {
+	// No terminator in the first block: it must stop before the next header.
+	raw := append([]byte("\x13TheDraw FONTS file\x1a"), fontBlock("Outline", 0, []byte{4, 1, 'E', 'A', 'F', 'O', '&', '\r', 'I', 'B', 'J', 'O'})...)
+	raw = append(raw, fontBlock("Block", 1, []byte{3, 1, 0xdb, 0xf7, 0xff, '&', '\r', 'X', 'Y', 'Z', 0})...)
+	raw = append(raw, fontBlock("Color", 2, []byte{3, 1, '&', 0x82, 'X', 0x0f, 0xdb, 0x91, 0})...)
+	fonts, err := tdfiglet.LoadFonts(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fonts) != 3 {
+		t.Fatalf("got %d fonts", len(fonts))
+	}
+	if fonts[0].Type != tdfiglet.FontTypeOutline || fonts[1].Type != tdfiglet.FontTypeBlock || fonts[2].Type != tdfiglet.FontTypeColor {
+		t.Fatal("incorrect font types")
+	}
+	if fonts[0].Height != 2 || fonts[1].Height != 2 {
+		t.Fatal("descender height lost")
+	}
+	if got := fonts[0].Render("A"); !strings.Contains(got, "╒═╗ ") || !strings.Contains(got, "╚─╛ ") {
+		t.Fatalf("default outline: %q", got)
+	}
+	if got := fonts[1].Render("A"); !strings.Contains(got, "█  ") || !strings.Contains(got, "XYZ") {
+		t.Fatalf("block: %q", got)
+	}
+	if fonts[0].Render("A") != fonts[0].Render("B") {
+		t.Fatal("aliased glyph differs")
+	}
+	path := filepath.Join(t.TempDir(), "bundle.tdf")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		index     int
+		selection string
+		args      []string
+		options   tdfiglet.RenderOptions
+		contains  string
+	}{
+		{0, "Outline", nil, tdfiglet.RenderOptions{}, "╒═╗ "},
+		{0, "0", []string{"-o", "0"}, tdfiglet.RenderOptions{OutlineStyle: new(int)}, "┌─┐ "},
+		{0, "0", []string{"-o", "15"}, tdfiglet.RenderOptions{OutlineStyle: intPointer(15)}, "╔═╗ "},
+		{1, "1", []string{"-F", "123"}, tdfiglet.RenderOptions{Foreground: colorPointer(123)}, "\x1b[38;5;123;40m"},
+		{2, "2", nil, tdfiglet.RenderOptions{}, "\x1b[32;40m&"},
+		{2, "2", []string{"-b", "b"}, tdfiglet.RenderOptions{Blink: tdfiglet.BlinkANSI}, "\x1b[5;32;40m&\x1b[25m\x1b[97;40mX"},
+		{2, "2", []string{"-b", "c"}, tdfiglet.RenderOptions{Blink: tdfiglet.BlinkIceColor}, "\x1b[32;100m&"},
+	} {
+		tc.options.Background = tdfiglet.BackgroundFromFont()
+		got := fonts[tc.index].RenderWith("A", tc.options)
+		if !strings.Contains(got, tc.contains) {
+			t.Errorf("expected %q in %q", tc.contains, got)
+		}
+		if _, err := os.Stat(cFigletBin); err == nil {
+			args := append([]string{"-f", path, "-n", tc.selection}, tc.args...)
+			out, err := exec.Command(cFigletBin, append(args, "A")...).CombinedOutput()
+			if err != nil || normalizeCOutput(string(out)) != normalizeCOutput(got) {
+				t.Errorf("C parity: %v: %q vs %q", err, out, got)
+			}
+		}
+	}
+}
+
+func intPointer(v int) *int                         { return &v }
+func colorPointer(v tdfiglet.Color) *tdfiglet.Color { return &v }
+
+func TestTheDrawDescenders(t *testing.T) {
+	for _, tc := range []struct {
+		font, glyph string
+		height      int
+	}{
+		{"fraktur", "g", 12}, {"fraktur", "i", 12}, {"fraktur", "k", 12}, {"fraktur", "x", 10},
+		{"kevin1", "&", 3}, {"keys", "&", 3}, {"smat", "Q", 6}, {"metal", ",", 7},
+	} {
+		f, err := tdfiglet.LoadFontFile(filepath.Join("fonts", tc.font+".tdf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := f.Render(tc.glyph)
+		if strings.Count(out, "\n") != tc.height || strings.Contains(out, "&") {
+			t.Errorf("%s %q: %q", tc.font, tc.glyph, out)
+		}
+	}
+}
+
+func TestLoadAllFontBlocks(t *testing.T) {
+	paths, err := filepath.Glob("fonts/*.tdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, path := range paths {
+		fonts, err := tdfiglet.LoadFontsFile(path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		count += len(fonts)
+		switch filepath.Base(path) {
+		case "brndamgx.tdf":
+			if len(fonts) != 7 || fonts[6].Name != "BrainDmgRed" {
+				t.Fatal("incorrect BrainDmg bundle")
+			}
+		case "nuklearx.tdf":
+			if len(fonts) != 15 {
+				t.Fatal("incorrect Nuclear bundle")
+			}
+		case "ticcol.tdf":
+			if len(fonts) != 1 {
+				t.Fatal("incorrect single font")
+			}
+		}
+	}
+	t.Logf("loaded %d font blocks", count)
+}
+
+func TestTheDrawColorAttributes(t *testing.T) {
+	f, err := tdfiglet.LoadFontFile("fonts/dolcex.tdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(f.Render("OUVWouvw"), "&") != 8 {
+		t.Fatal("literal ampersand lost")
+	}
+	for _, tc := range []struct{ font, glyph, blink, ice string }{
+		{"freak-2", "@", "\x1b[5;32;49m", ";100m"},
+		{"kevin2", "!", "\x1b[5;94;49m", ";100m"},
+	} {
+		f, err := tdfiglet.LoadFontFile(filepath.Join("fonts", tc.font+".tdf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := f.Render(tc.glyph); strings.Contains(out, "\x1b[5;") || strings.Contains(out, tc.ice) {
+			t.Fatal("default output changed")
+		}
+		if out := f.RenderWith(tc.glyph, tdfiglet.RenderOptions{Blink: tdfiglet.BlinkANSI}); !strings.Contains(out, tc.blink) {
+			t.Errorf("missing blink: %q", out)
+		}
+		if out := f.RenderWith(tc.glyph, tdfiglet.RenderOptions{Blink: tdfiglet.BlinkIceColor}); !strings.Contains(out, tc.ice) {
+			t.Errorf("missing bright background: %q", out)
+		}
+	}
+}
+
+// TDRAW_FONTS can point to the original TheDraw 4.63 TDFONTS.TDF locally.
+func TestOriginalTheDrawBundle(t *testing.T) {
+	path := os.Getenv("TDRAW_FONTS")
+	if path == "" {
+		t.Skip("set TDRAW_FONTS to the original TDFONTS.TDF")
+	}
+	fonts, err := tdfiglet.LoadFontsFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fonts) != 11 {
+		t.Fatalf("got %d original fonts", len(fonts))
+	}
+	var types [3]int
+	for index, font := range fonts {
+		types[font.Type]++
+		styles := 1
+		if font.Type == tdfiglet.FontTypeOutline {
+			styles = 19
+		}
+		for style := 0; style < styles; style++ {
+			options := tdfiglet.RenderOptions{Background: tdfiglet.BackgroundFromFont(), OutlineStyle: &style, Justify: tdfiglet.JustifyRight, Width: 200}
+			input := "TheDraw 4.63! Qg,;"
+			got := font.RenderWith(input, options)
+			if got == "" {
+				t.Fatalf("empty output from %s", font.Name)
+			}
+			if _, err := os.Stat(cFigletBin); err == nil {
+				out, err := exec.Command(cFigletBin, "-f", path, "-n", strconv.Itoa(index), "-o", strconv.Itoa(style), "-j", "r", "-w", "200", input).CombinedOutput()
+				if err != nil || normalizeCOutput(string(out)) != normalizeCOutput(got) {
+					t.Fatalf("original %s style %d C parity: %v", font.Name, style, err)
+				}
+			}
+		}
+	}
+	if types != [3]int{2, 8, 1} {
+		t.Fatalf("unexpected types %v", types)
 	}
 }

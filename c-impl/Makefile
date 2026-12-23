@@ -11,7 +11,7 @@ UNAME := $(shell sh -c 'uname -s 2>/dev/null')
 ifeq ($(UNAME), Darwin)
 	CC = clang
 	CFLAGS += -Wunused-result -Wunused-value
-	DLAGS += -fsanitize=address -fsanitize=undefined -fsanitize=leak
+	DFLAGS += -fsanitize=address -fsanitize=undefined
 	LDFLAGS += -liconv
 endif
 

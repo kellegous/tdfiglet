@@ -74,6 +74,10 @@ typedef struct opt_s {
 	uint8_t width;
 	uint8_t color;
 	uint8_t encoding;
+	const char *font_selection;
+	int outline_style;
+	char blink;
+	int foreground;
 	bool random;
 	bool info;
 } opt_t;
@@ -85,21 +89,18 @@ typedef struct cell_s {
 
 typedef struct glyph_s {
 	uint8_t width;
-	uint8_t height;
+	int height;
 	cell_t *cell;
 } glyph_t;
 
 typedef struct font_s {
-	uint8_t namelen;
-	uint8_t *name;
 	uint8_t fonttype;
 	uint8_t spacing;
-	uint16_t blocksize;
-	uint16_t *charlist;
+	uint16_t charlist[NUM_CHARS];
 	uint8_t *data;
 	size_t data_size;
 	glyph_t *glyphs[NUM_CHARS];
-	uint8_t height;
+	int height;
 } font_t;
 
 struct dirname_s {
@@ -107,22 +108,64 @@ struct dirname_s {
 	SLIST_ENTRY(dirname_s) stuff;
 };
 
-const char *charlist = "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNO"
+const char* charlist = "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNO"
 		       "PQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
 
 opt_t opt;
 
+/* TheDraw 4.63 outline styles, with solid space normalized. */
+static const uint8_t outline_styles[19][16] = {
+	{ 0x20, 0xc4, 0xc4, 0xb3, 0xb3, 0xda, 0xbf, 0xda, 0xbf, 0xc0, 0xd9, 0xc0, 0xd9, 0xb4, 0xc3,
+	    0x20 },
+	{ 0x20, 0xcd, 0xc4, 0xb3, 0xb3, 0xd5, 0xb8, 0xda, 0xbf, 0xd4, 0xbe, 0xc0, 0xd9, 0xb5, 0xc3,
+	    0x20 },
+	{ 0x20, 0xc4, 0xcd, 0xb3, 0xb3, 0xda, 0xbf, 0xd5, 0xb8, 0xc0, 0xd9, 0xd4, 0xbe, 0xb4, 0xc6,
+	    0x20 },
+	{ 0x20, 0xcd, 0xcd, 0xb3, 0xb3, 0xd5, 0xb8, 0xd5, 0xb8, 0xd4, 0xbe, 0xd4, 0xbe, 0xb5, 0xc6,
+	    0x20 },
+	{ 0x20, 0xc4, 0xc4, 0xba, 0xb3, 0xd6, 0xbf, 0xda, 0xb7, 0xc0, 0xbd, 0xd3, 0xd9, 0xb6, 0xc3,
+	    0x20 },
+	{ 0x20, 0xcd, 0xc4, 0xba, 0xb3, 0xc9, 0xb8, 0xda, 0xb7, 0xd4, 0xbc, 0xd3, 0xd9, 0xb9, 0xc3,
+	    0x20 },
+	{ 0x20, 0xc4, 0xcd, 0xba, 0xb3, 0xd6, 0xbf, 0xd5, 0xbb, 0xc0, 0xbd, 0xc8, 0xbe, 0xb6, 0xc6,
+	    0x20 },
+	{ 0x20, 0xcd, 0xcd, 0xba, 0xb3, 0xc9, 0xb8, 0xd5, 0xbb, 0xd4, 0xbc, 0xc8, 0xbe, 0xb9, 0xc6,
+	    0x20 },
+	{ 0x20, 0xc4, 0xc4, 0xb3, 0xba, 0xda, 0xb7, 0xd6, 0xbf, 0xd3, 0xd9, 0xc0, 0xbd, 0xb4, 0xc7,
+	    0x20 },
+	{ 0x20, 0xcd, 0xc4, 0xb3, 0xba, 0xd5, 0xbb, 0xd6, 0xbf, 0xc8, 0xbe, 0xc0, 0xbd, 0xb5, 0xc7,
+	    0x20 },
+	{ 0x20, 0xc4, 0xcd, 0xb3, 0xba, 0xda, 0xb7, 0xc9, 0xb8, 0xd3, 0xd9, 0xd4, 0xbc, 0xb4, 0xcc,
+	    0x20 },
+	{ 0x20, 0xcd, 0xcd, 0xb3, 0xba, 0xd5, 0xbb, 0xc9, 0xb8, 0xc8, 0xbe, 0xd4, 0xbc, 0xb5, 0xcc,
+	    0x20 },
+	{ 0x20, 0xc4, 0xc4, 0xba, 0xba, 0xd6, 0xb7, 0xd6, 0xb7, 0xd3, 0xbd, 0xd3, 0xbd, 0xb6, 0xc7,
+	    0x20 },
+	{ 0x20, 0xcd, 0xc4, 0xba, 0xba, 0xc9, 0xbb, 0xd6, 0xb7, 0xc8, 0xbc, 0xd3, 0xbd, 0xb9, 0xc7,
+	    0x20 },
+	{ 0x20, 0xc4, 0xcd, 0xba, 0xba, 0xd6, 0xb7, 0xc9, 0xbb, 0xd3, 0xbd, 0xc8, 0xbc, 0xb6, 0xcc,
+	    0x20 },
+	{ 0x20, 0xcd, 0xcd, 0xba, 0xba, 0xc9, 0xbb, 0xc9, 0xbb, 0xc8, 0xbc, 0xc8, 0xbc, 0xb9, 0xcc,
+	    0x20 },
+	{ 0x20, 0xdc, 0xdc, 0xdb, 0xdb, 0xdc, 0xdc, 0xdc, 0xdc, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb,
+	    0x20 },
+	{ 0x20, 0xdf, 0xdf, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb, 0xdb, 0xdf, 0xdf, 0xdf, 0xdf, 0xdb, 0xdb,
+	    0x20 },
+	{ 0x20, 0xdf, 0xdc, 0xde, 0xdd, 0xde, 0xdd, 0xdc, 0xdc, 0xdf, 0xdf, 0xde, 0xdd, 0xdb, 0xdb,
+	    0x20 },
+};
+
 void usage(void);
-font_t *loadfont(char *fn);
-void readchar(int i, glyph_t *glyph, font_t *font);
+font_t* loadfont(char* fn);
+void readchar(int i, glyph_t* glyph, font_t* font);
 
-void ibmtoutf8(char *a, char *u);
-void printcolor(uint8_t color);
-int lookupchar(char c, const font_t *font);
+void ibmtoutf8(char* a, char* u);
+void printcolor(uint8_t color, uint8_t fonttype);
+int lookupchar(char c, const font_t* font);
 
-void printcell(char *utfchar, uint8_t color);
-void printrow(const glyph_t *glyph, int row);
-void printstr(const char *str, font_t *font);
+void printcell(char* utfchar, uint8_t color);
+void printrow(const glyph_t* glyph, int row, uint8_t fonttype);
+void printstr(const char* str, font_t* font);
 
 void
 usage(void)
@@ -134,17 +177,20 @@ usage(void)
 	fprintf(stderr, "    -w n      Set screen width.  Default is 80.\n");
 	fprintf(stderr, "    -c a|m    Color format ANSI or mirc.  Default is ANSI.\n");
 	fprintf(stderr, "    -e u|a    Encode as unicode or ASCII.  Default is unicode.\n");
-	fprintf(stderr, "    -i        Print font details.\n");
+	fprintf(stderr, "    -i        List font blocks.\n");
+	fprintf(stderr, "    -n index|name Select font block (default 0).\n");
+	fprintf(stderr, "    -o 0..18  Outline style (default 9).\n");
+	fprintf(stderr, "    -F 0..255 ANSI foreground for block/outline fonts.\n");
+	fprintf(stderr, "    -b i|b|c  Ignore blink, ANSI blink, or iCE color.\n");
 	fprintf(stderr, "    -r        Use random font.\n");
 	fprintf(stderr, "    -h        Print usage.\n");
 	fprintf(stderr, "\n");
 	exit(EX_USAGE);
 }
 
-int
-main(int argc, char *argv[])
+int main(int argc, char* argv[])
 {
-	font_t *font = NULL;
+	font_t* font = NULL;
 	int o;
 
 	opt.justify = LEFT_JUSTIFY;
@@ -152,12 +198,16 @@ main(int argc, char *argv[])
 	opt.info = false;
 	opt.encoding = ENC_UNICODE;
 	opt.random = false;
-	char *fontfile = NULL;
+	opt.font_selection = "0";
+	opt.outline_style = 9;
+	opt.blink = 'i';
+	opt.foreground = -1;
+	char* fontfile = NULL;
 
 	struct timeval tv;
 
-	DIR *d;
-	struct dirent *dir;
+	DIR* d;
+	struct dirent* dir;
 	SLIST_HEAD(, dirname_s) head = SLIST_HEAD_INITIALIZER(dirname_s);
 	SLIST_INIT(&head);
 	struct dirname_s *dp;
@@ -165,7 +215,7 @@ main(int argc, char *argv[])
 	int r = 0;
 	int dll = 0;
 
-	while((o = getopt(argc, argv, "f:w:j:c:e:ir")) != -1) {
+	while((o = getopt(argc, argv, "f:w:j:c:e:n:o:b:F:irh")) != -1) {
 		switch (o) {
 			case 'f':
 				fontfile = optarg;
@@ -210,7 +260,31 @@ main(int argc, char *argv[])
 						break;
 					default:
 						usage();
-				}
+					}
+					break;
+			case 'n':
+				opt.font_selection = optarg;
+				break;
+			case 'F': {
+				char* end;
+				long foreground = strtol(optarg, &end, 10);
+				if (end == optarg || *end || foreground < 0 || foreground > 255)
+					usage();
+				opt.foreground = (int)foreground;
+				break;
+			}
+			case 'o': {
+				char* end;
+				long style = strtol(optarg, &end, 10);
+				if (end == optarg || *end || style < 0 || style > 18)
+					usage();
+				opt.outline_style = (int)style;
+				break;
+			}
+			case 'b':
+				if (strlen(optarg) != 1 || !strchr("ibc", optarg[0]))
+					usage();
+				opt.blink = optarg[0];
 				break;
 			case 'i':
 				opt.info = true;
@@ -228,7 +302,7 @@ main(int argc, char *argv[])
 	argc -= optind;
 	argv += optind;
 
-	if (argc < 1) {
+	if (argc < 1 && !opt.info) {
 		usage();
 	}
 
@@ -281,6 +355,13 @@ main(int argc, char *argv[])
 		printf("\n");
 	}
 
+	for (int i = 0; i < NUM_CHARS; i++) {
+		if (font->glyphs[i]) {
+			free(font->glyphs[i]->cell);
+			free(font->glyphs[i]);
+		}
+	}
+	free(font);
 	return(0);
 }
 
@@ -293,29 +374,28 @@ font_t
 	int fd;
 	struct stat st;
 	size_t len;
-	uint8_t *p;
 	char *fn = NULL;
 
 	const char *magic = "\x13TheDraw FONTS file\x1a";
 
-	if (!strchr(fn_arg, '/')) {
-		if (strchr(fn_arg, '.')) {
-			fn = malloc(strlen(FONT_DIR) + strlen(fn_arg) + 2);
-			sprintf(fn, "%s/%s", FONT_DIR, fn_arg);
-		} else {
-			fn = malloc(strlen(FONT_DIR) + strlen(fn_arg) + \
-				strlen(FONT_EXT) + 3);
-			sprintf(fn, "%s/%s.%s", FONT_DIR, fn_arg, FONT_EXT);
-		}
-	} else {
-		fn = malloc(strlen(fn_arg) + 1);
-		sprintf(fn, "%s", fn_arg);
-	}
-
+	size_t path_size = strlen(fn_arg) + 1;
+	bool bare_name = !strchr(fn_arg, '/');
+	bool add_extension = bare_name && !strchr(fn_arg, '.');
+	if (bare_name)
+		path_size += strlen(FONT_DIR) + 1;
+	if (add_extension)
+		path_size += strlen(FONT_EXT) + 1;
+	fn = malloc(path_size);
 	if (fn == NULL) {
 		perror(NULL);
 		exit(EX_OSERR);
 	}
+	if (add_extension)
+		snprintf(fn, path_size, "%s/%s.%s", FONT_DIR, fn_arg, FONT_EXT);
+	else if (bare_name)
+		snprintf(fn, path_size, "%s/%s", FONT_DIR, fn_arg);
+	else
+		snprintf(fn, path_size, "%s", fn_arg);
 
 	fd = open(fn, O_RDONLY);
 
@@ -355,73 +435,99 @@ font_t
 		exit(EX_OSERR);
 	}
 
-	font->namelen = map[24];
-	font->name = &map[25];
-	font->fonttype = map[41];
-	font->spacing = map[42];
-	font->blocksize = (uint16_t)map[43];
-	font->charlist = (uint16_t *)&map[45];
-	font->data = &map[233];
-	font->data_size = len - 233;
-	font->height = 0;
-
-	if (strncmp(magic, (const char *)map, strlen(magic)) || font->fonttype != COLOR_FNT) {
+	if (memcmp(magic, map, 20)) {
 		fprintf(stderr, "Invalid font file: %s\n", fn);
 		exit(EX_NOINPUT);
 	}
-
+	bool found = false;
+	char* selection_end;
+	long selected_index = strtol(opt.font_selection, &selection_end, 10);
+	bool numeric = selection_end != opt.font_selection && *selection_end == '\0';
+	size_t index = 0;
+	for (size_t pos = 20; len - pos >= 213; index++) {
+		uint8_t* hdr = map + pos;
+		uint16_t size = (uint16_t)hdr[23] | ((uint16_t)hdr[24] << 8);
+		if (pos != 20 && (memcmp(hdr, "\x55\xaa\x00\xff", 4) || size == 0))
+			break;
+		size_t data_size = len - pos - 213;
+		if (size && size < data_size)
+			data_size = size;
+		uint8_t namelen = hdr[4];
+		if (namelen > 16 || hdr[21] > COLOR_FNT) {
+			fprintf(stderr, "Invalid font block in %s\n", fn);
+			exit(EX_NOINPUT);
+		}
+		char name[16 * MAX_UTFSTR + 1] = {0};
+		for (int i = 0; i < namelen && hdr[5+i]; i++) {
+			char character[MAX_UTFSTR] = {0};
+			ibmtoutf8((char *)&hdr[5+i], character);
+			strcat(name, character);
+		}
+		if (opt.info)
+			printf("%zu: %s (type %u, spacing %u)\n", index, name, hdr[21], hdr[22]);
+		if (!found
+		    && ((numeric && selected_index >= 0 && (size_t)selected_index == index)
+			|| (!numeric && !strcmp(opt.font_selection, name)))) {
+			found = true;
+			font->fonttype = hdr[21];
+			font->spacing = hdr[22];
+			for (int i = 0; i < NUM_CHARS; i++)
+				font->charlist[i]
+				    = (uint16_t)hdr[25 + 2 * i] | ((uint16_t)hdr[26 + 2 * i] << 8);
+			font->data = hdr + 213;
+			font->data_size = data_size;
+			if (!opt.info)
+				break;
+		}
+		pos += 213 + data_size;
+	}
+	if (!found) {
+		fprintf(stderr, "Font block not found: %s\n", opt.font_selection);
+		exit(EX_NOINPUT);
+	}
 	free(fn);
-
-	if (opt.info) {
-		printf("font: %s\nchar list: ", font->name);
-	}
-
+	font->height = 0;
 	for (int i = 0; i < NUM_CHARS; i++) {
-		if (lookupchar(charlist[i], font) > -1) {
-			size_t offset = font->charlist[i];
-			if (offset + 2 > font->data_size) {
-				fprintf(stderr, "Invalid glyph offset for '%c'\n", charlist[i]);
-				exit(EX_NOINPUT);
-			}
-
-			if (opt.info) {
-				printf("%c", charlist[i]);
-			}
-
-			p = font->data + offset + 1;
-			if (*p > font->height) {
-				font->height = *p;
-			}
+		font->glyphs[i] = NULL;
+		if (font->charlist[i] == 0xffff)
+			continue;
+		if ((size_t)font->charlist[i] + 2 > font->data_size) {
+			fprintf(stderr, "Invalid glyph offset for '%c'\n", charlist[i]);
+			exit(EX_NOINPUT);
 		}
+		glyph_t* glyph = calloc(1, sizeof(glyph_t));
+		if (!glyph) {
+			perror(NULL);
+			exit(EX_OSERR);
+		}
+		font->glyphs[i] = glyph;
+		readchar(i, glyph, font);
+		if (glyph->height > font->height)
+			font->height = glyph->height;
 	}
-
-	if (opt.info) {
-		printf("\n");
-	}
-
 	for (int i = 0; i < NUM_CHARS; i++) {
-
-		if (lookupchar(charlist[i], font) != -1) {
-
-			font->glyphs[i] = calloc(1, sizeof(glyph_t));
-
-			if (!font->glyphs[i]) {
-				perror(NULL);
-				exit(EX_OSERR);
-			}
-
-			readchar(i, font->glyphs[i], font);
-
-		} else {
-			font->glyphs[i] = NULL;
+		glyph_t* glyph = font->glyphs[i];
+		if (!glyph || !glyph->width)
+			continue;
+		size_t old_size = (size_t)glyph->width * glyph->height;
+		size_t new_size = (size_t)glyph->width * font->height;
+		if (new_size == old_size)
+			continue;
+		cell_t* cells = realloc(glyph->cell, new_size * sizeof(cell_t));
+		if (!cells) {
+			perror(NULL);
+			exit(EX_OSERR);
 		}
+		glyph->cell = cells;
+		for (size_t j = old_size; j < new_size; j++)
+			cells[j] = (cell_t) { .utfchar = " " };
 	}
-
+	munmap(map, len);
+	font->data = NULL;
 	return font;
 }
 
-void
-readchar(int i, glyph_t *glyph, font_t *font)
+void readchar(int i, glyph_t* glyph, font_t* font)
 {
 	if (font->charlist[i] == 0xffff) {
 		printf("char not found\n");
@@ -440,8 +546,8 @@ readchar(int i, glyph_t *glyph, font_t *font)
 		fprintf(stderr, "Truncated glyph header for '%c'\n", charlist[i]);
 		exit(EX_NOINPUT);
 	}
-	uint8_t *p = font->data + start;
-	const uint8_t *limit = font->data + end;
+	uint8_t* p = font->data + start;
+	const uint8_t* limit = font->data + end;
 
 	uint8_t ch;
 	uint8_t color;
@@ -451,65 +557,66 @@ readchar(int i, glyph_t *glyph, font_t *font)
 	glyph->height = *p;
 	p++;
 
-	int row = 0;
-	int col = 0;
+	int row = 0, col = 0;
 	int width = glyph->width;
-	glyph->cell = calloc(width * font->height, sizeof(cell_t));
-	if (!glyph->cell) {
-		perror(NULL);
-		exit(EX_OSERR);
-	}
-
-	for (int i = 0; i < width * font->height; i++) {
-		glyph->cell[i].utfchar[0] = ' ';
-		glyph->cell[i].color = 0;
-	}
-
-	while (p < limit && *p) {
-
-		ch = *p;
-		p++;
-
-
+	uint8_t* stream = p;
+	// First scan determines the actual row count, including descenders.
+	while (p < limit && (ch = *p++)) {
 		if (ch == '\r') {
-			ch = ' ';
 			row++;
-			col = 0;
-		} else {
+			continue;
+		}
+		if (ch == '&' && p < limit && (*p == '\r' || *p == 0))
+			continue;
+		if (font->fonttype == COLOR_FNT) {
 			if (p == limit) {
 				fprintf(stderr, "Missing glyph color byte for '%c'\n", charlist[i]);
 				exit(EX_NOINPUT);
 			}
-			color = *p;
 			p++;
-			if (row >= font->height || col >= width) {
-				continue;
-			}
-#ifdef DEBUG
-			if (ch == 0x09)
-				ch = 'T';
-			if (ch < 0x20)
-				ch = '?';
-#else
-			if (ch < 0x20)
-				ch = ' ';
-#endif /* DEBUG */
-			if (opt.encoding == ENC_UNICODE) {
-				ibmtoutf8((char *)&ch,
-					  glyph->cell[row * width + col].utfchar);
-			} else {
-				glyph->cell[row * width + col].utfchar[0] = ch;
-			}
-
-			glyph->cell[row * width + col].color = color;
-
-			col++;
 		}
+		if (row + 1 > glyph->height)
+			glyph->height = row + 1;
+		if (glyph->height > 255) {
+			fprintf(stderr, "Glyph exceeds 255 rows\n");
+			exit(EX_NOINPUT);
+		}
+	}
+	size_t count = (size_t)width * glyph->height;
+	glyph->cell = calloc(count ? count : 1, sizeof(cell_t));
+	if (!glyph->cell) {
+		perror(NULL);
+		exit(EX_OSERR);
+	}
+	for (size_t j = 0; j < count; j++)
+		glyph->cell[j].utfchar[0] = ' ';
+	row = 0;
+	p = stream;
+	while (p < limit && (ch = *p++)) {
+		if (ch == '\r') {
+			row++;
+			col = 0;
+			continue;
+		}
+		if (ch == '&' && p < limit && (*p == '\r' || *p == 0))
+			continue;
+		color = font->fonttype == COLOR_FNT ? *p++ : 0;
+		if (col >= width)
+			continue;
+		if (ch < 0x20 || ch == 0xf7 || (font->fonttype != COLOR_FNT && ch == 0xff))
+			ch = ' ';
+		if (font->fonttype == OUTLN_FNT && ch >= '@' && ch <= 'O')
+			ch = outline_styles[opt.outline_style][ch - '@'];
+		cell_t* cell = &glyph->cell[row * width + col++];
+		if (opt.encoding == ENC_UNICODE)
+			ibmtoutf8((char*)&ch, cell->utfchar);
+		else
+			cell->utfchar[0] = ch;
+		cell->color = color;
 	}
 }
 
-int
-lookupchar(char c, const font_t *font)
+int lookupchar(char c, const font_t* font)
 {
 	for (int i = 0; i < NUM_CHARS; i++) {
 		if (charlist[i] == c && font->charlist[i] != 0xffff)
@@ -519,8 +626,7 @@ lookupchar(char c, const font_t *font)
 	return -1;
 }
 
-void
-ibmtoutf8(char *a, char *u)
+void ibmtoutf8(char* a, char* u)
 {
 	static iconv_t conv = (iconv_t)0;
 
@@ -537,7 +643,7 @@ ibmtoutf8(char *a, char *u)
 }
 
 void
-printcolor(uint8_t color)
+printcolor(uint8_t color, uint8_t fonttype)
 {
 
 	uint8_t fg = color & 0x0f;
@@ -552,8 +658,13 @@ printcolor(uint8_t color)
 
 	if (opt.color == COLOR_ANSI) {
 		printf("\x1b[");
-		printf("%d;", fgacolors[fg]);
-		printf("%dm", bgacolors[bg & 0x07]);
+		if (opt.blink == 'b' && (bg & 8))
+			printf("5;");
+		if (fonttype != COLOR_FNT && opt.foreground >= 0)
+			printf("38;5;%d;", opt.foreground);
+		else
+			printf("%d;", fgacolors[fg]);
+		printf("%dm", bgacolors[bg & 0x07] + ((opt.blink == 'c' && (bg & 8)) ? 60 : 0));
 	} else {
 		printf("\x03");
 		printf("%d,", fgmcolors[fg]);
@@ -561,35 +672,37 @@ printcolor(uint8_t color)
 	}
 }
 
-void
-printrow(const glyph_t *glyph, int row)
+void printrow(const glyph_t* glyph, int row, uint8_t fonttype)
 {
-	char *utfchar;
+	char* utfchar;
 	uint8_t color;
 	int i;
-	uint8_t lastcolor;
+	uint8_t lastcolor = 0;
 
 	for (i = 0; i < glyph->width; i++) {
 		utfchar = glyph->cell[glyph->width * row + i].utfchar;
-		color = glyph->cell[glyph->width * row + i].color;
+		color = fonttype == COLOR_FNT ? glyph->cell[glyph->width * row + i].color : 7;
 
 		if (i == 0 || color != lastcolor) {
-			printcolor(color);
+			if (i && opt.color == COLOR_ANSI && opt.blink == 'b' && (lastcolor & 0x80)
+			    && !(color & 0x80))
+				printf("\x1b[25m");
+			printcolor(color, fonttype);
 			lastcolor = color;
 		}
 
 		printf("%s", utfchar);
 	}
 
-	if (opt.color == COLOR_ANSI) {
-		printf("\x1b[0m");
-	} else {
-		printf("\x03");
+	if (glyph->width) {
+		if (opt.color == COLOR_ANSI)
+			printf("\x1b[0m");
+		else
+			printf("\x03");
 	}
 }
 
-void
-printstr(const char *str, font_t *font)
+void printstr(const char* str, font_t* font)
 {
 	int maxheight = 0;
 	int linewidth = 0;
@@ -598,7 +711,7 @@ printstr(const char *str, font_t *font)
 	int n = 0;
 
 	for (int i = 0; i < len; i++) {
-		glyph_t *g;
+		glyph_t* g;
 
 		n = lookupchar(str[i], font);
 
@@ -612,10 +725,7 @@ printstr(const char *str, font_t *font)
 			maxheight = g->height;
 		}
 
-		linewidth += g->width;
-		if (linewidth + 1 < len) {
-			linewidth += font->spacing;
-		}
+		linewidth += g->width + font->spacing;
 	}
 
 	if (opt.justify == CENTER_JUSTIFY) {
@@ -636,8 +746,8 @@ printstr(const char *str, font_t *font)
 				continue;
 			}
 
-			glyph_t *g = font->glyphs[n];
-			printrow(g, i);
+			glyph_t* g = font->glyphs[n];
+			printrow(g, i, font->fonttype);
 
 			if (opt.color == COLOR_ANSI) {
 				printf("\x1b[0m");
