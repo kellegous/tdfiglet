@@ -88,25 +88,53 @@ pub enum Background {
 /// Interpretation of VGA attribute bit 7 in ANSI output.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum BlinkMode {
+    /// Ignore the blink bit and use the normal background color.
     #[default]
     Ignore,
+    /// Emit ANSI blinking for cells with the blink bit set.
     Ansi,
+    /// Use the blink bit to select a bright background color.
     IceColor,
 }
 
 /// Layout and color settings for rendered text.
+///
+/// Use [`Default::default`] to initialize options with their standard values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RenderOptions {
+    /// Horizontal alignment within `width`. Defaults to [`Alignment::Left`].
+    /// Center and right alignment add left padding as needed.
     pub alignment: Alignment,
-    /// Target width in columns. Overlong output is rendered at its full width.
+
+    /// Target display width in columns, including glyph spacing. Defaults to
+    /// 80. Wider rendered text is emitted at its full width.
     pub width: usize,
+
+    /// Color escape sequence format. Defaults to [`ColorFormat::Ansi`].
+    /// Use [`ColorFormat::Mirc`] for mIRC color codes.
     pub color: ColorFormat,
-    /// Replacement for ANSI background color zero.
+
+    /// Replacement for ANSI background color zero, including the background
+    /// of block and outline fonts. Defaults to [`Background::TerminalDefault`].
+    /// Use [`Background::FontDefined`] for black or [`Background::Custom`]
+    /// for a palette color. Other background colors and mIRC output are
+    /// unaffected. Bright backgrounds selected by [`BlinkMode::IceColor`]
+    /// take precedence.
     pub background: Background,
-    /// TheDraw outline style (0–18, default 9).
+
+    /// TheDraw outline style, from 0 to 18. Defaults to 9, and values above
+    /// 18 are clamped. Style 0 uses single lines, style 15 uses double lines,
+    /// and styles 16–18 use block characters. Applies only to outline fonts.
     pub outline_style: usize,
-    /// ANSI foreground for block and outline fonts (default light gray).
+
+    /// ANSI foreground palette color for block and outline fonts. `None`
+    /// (the default) uses light gray. Color fonts retain their own foreground
+    /// colors, and mIRC output ignores this option.
     pub foreground: Option<Color>,
+
+    /// Interpretation of VGA attribute bit 7 in ANSI color fonts. Defaults
+    /// to [`BlinkMode::Ignore`]. Use [`BlinkMode::Ansi`] for blinking or
+    /// [`BlinkMode::IceColor`] for bright backgrounds.
     pub blink: BlinkMode,
 }
 

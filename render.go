@@ -82,24 +82,54 @@ const (
 type BlinkMode int
 
 const (
+	// BlinkIgnore ignores the blink bit and uses the normal background color.
 	BlinkIgnore BlinkMode = iota
+	// BlinkANSI emits ANSI blinking for cells with the blink bit set.
 	BlinkANSI
+	// BlinkIceColor uses the blink bit to select a bright background color.
 	BlinkIceColor
 )
 
 // RenderOptions configures text output. Zero values use library defaults
 // (left justify, width 80, ANSI color, Unicode encoding, terminal background).
 type RenderOptions struct {
-	// OutlineStyle selects a TheDraw style (0–18); nil uses style 9.
+	// OutlineStyle selects one of the 19 TheDraw outline styles, from 0 to 18.
+	// Nil selects style 9, and values outside the range are clamped.
+	// Style 0 uses single lines, style 15 uses double lines, and styles
+	// 16–18 use block characters. Applies only to outline fonts.
 	OutlineStyle *int
-	// Foreground overrides the ANSI light gray foreground of block and outline fonts.
+
+	// Foreground sets the ANSI foreground to a 256-color palette index for
+	// block and outline fonts. Nil uses light gray. Color fonts retain their
+	// own foreground colors, and mIRC output ignores this option.
 	Foreground *Color
-	Blink      BlinkMode
-	Justify    Justify
-	Width      int
-	Color      ColorFormat
-	Encoding   Encoding
-	// Background controls replacement of ANSI background color zero.
+
+	// Blink controls the interpretation of VGA attribute bit 7 in ANSI color
+	// fonts. The default is [BlinkIgnore]. Use [BlinkANSI] for blinking or
+	// [BlinkIceColor] for bright backgrounds.
+	Blink BlinkMode
+
+	// Justify controls horizontal alignment within Width. The default is
+	// [JustifyLeft]. Use [JustifyCenter] or [JustifyRight] to add left padding.
+	Justify Justify
+
+	// Width is the target display width in columns, including glyph spacing.
+	// Zero selects 80 columns. Wider rendered text is emitted at its full width.
+	Width int
+
+	// Color selects the color escape sequence format. The default is
+	// [ColorANSI]. Use [ColorMIRC] for mIRC color codes.
+	Color ColorFormat
+
+	// Encoding selects the glyph output encoding. The default is
+	// [EncodingUnicode] (UTF-8). [EncodingASCII] emits raw CP437 bytes.
+	Encoding Encoding
+
+	// Background controls ANSI background color zero, including the background
+	// of block and outline fonts. The default uses the terminal's background.
+	// Use [BackgroundFromFont] for black or [BackgroundColor] for a custom
+	// palette color. Other background colors and mIRC output are unaffected.
+	// Bright backgrounds selected by [BlinkIceColor] take precedence.
 	Background Background
 }
 
