@@ -118,7 +118,11 @@ func TestRenderGolden(t *testing.T) {
 			if err != nil {
 				t.Fatalf("open expected output: %v", err)
 			}
-			defer zr.Close()
+			defer func() {
+				if err := zr.Close(); err != nil {
+					t.Errorf("close expected output: %v", err)
+				}
+			}()
 			want, err := io.ReadAll(zr)
 			if err != nil {
 				t.Fatalf("decompress expected output: %v", err)
