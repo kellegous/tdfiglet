@@ -46,6 +46,16 @@ The default `BlinkMode::Ignore` leaves ANSI blinking disabled.
 `Font::render` and `Font::render_with` return UTF-8 strings.
 `Font::render_cp437` returns a byte vector for consumers that expect raw CP437.
 
+## Multi-font example
+
+From the repository root, run the example to render `Hello` in all seven variants
+of `fonts/brndamgx.tdf`. Each rendering is labeled with the font name.
+
+```sh
+cargo run --manifest-path rust/Cargo.toml --example multi_font
+cargo run --manifest-path rust/Cargo.toml --example multi_font -- --font fonts/nuklearx.tdf --text "Rust"
+```
+
 Licensed under MIT.
 
 ## Thank you
