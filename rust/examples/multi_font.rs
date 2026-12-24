@@ -1,6 +1,13 @@
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use std::{path::PathBuf, process::ExitCode};
-use tdfiglet::Font;
+use tdfiglet::{BlinkMode, Font, RenderOptions};
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Blink {
+    Ignore,
+    Ansi,
+    IceColor,
+}
 
 /// Render text in every font variant in a TheDraw font file.
 #[derive(Parser)]
@@ -12,6 +19,10 @@ struct Args {
     /// Text to render.
     #[arg(long, default_value = "Hello")]
     text: String,
+
+    /// Interpret the VGA blink bit in color fonts.
+    #[arg(long, value_enum, default_value = "ignore")]
+    blink: Blink,
 }
 
 fn main() -> ExitCode {
@@ -27,9 +38,17 @@ fn main() -> ExitCode {
         }
     };
 
+    let options = RenderOptions {
+        blink: match args.blink {
+            Blink::Ignore => BlinkMode::Ignore,
+            Blink::Ansi => BlinkMode::Ansi,
+            Blink::IceColor => BlinkMode::IceColor,
+        },
+        ..RenderOptions::default()
+    };
     for (index, font) in fonts.iter().enumerate() {
         println!("{}. {}", index + 1, font.name());
-        println!("{}", font.render(&args.text));
+        println!("{}", font.render_with(&args.text, options));
     }
 
     ExitCode::SUCCESS
